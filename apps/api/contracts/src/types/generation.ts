@@ -93,6 +93,11 @@ export interface GenerateImageRequest {
 }
 
 export interface GeneratedImage {
+    id?: string
+    bytes?: number
+    thumbnailUrl?: string | null
+    width?: number | null
+    height?: number | null
     retentionDays?: number | null
     expiresAt?: string | null
     mimeType: string
@@ -160,6 +165,9 @@ export interface TaskDeletionSummary {
 }
 
 export interface ServerGalleryImage {
+    thumbnailUrl?: string | null
+    width?: number | null
+    height?: number | null
     retentionDays?: number | null
     expiresAt?: string | null
     id: string

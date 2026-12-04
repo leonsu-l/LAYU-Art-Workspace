@@ -28,8 +28,17 @@ public class GalleryFiles {
     private final R2Client r2;
     private final OpsIssues issues;
 
+    private final ThumbnailEncoder encoder;
+
     public GalleryFiles(JdbcTemplate db, DatabaseTransactions transactions, Json json, StorageSettings settings,
                         ImageStorage local, R2Client r2, OpsIssues issues) {
+        this(db, transactions, json, settings, local, r2, issues, new ThumbnailEncoder("cwebp"));
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public GalleryFiles(JdbcTemplate db, DatabaseTransactions transactions, Json json, StorageSettings settings,
+                        ImageStorage local, R2Client r2, OpsIssues issues, ThumbnailEncoder encoder) {
+        this.encoder = encoder;
         this.db = db; this.transactions = transactions; this.json = json; this.settings = settings;
         this.local = local; this.r2 = r2; this.issues = issues;
     }
@@ -113,17 +122,51 @@ public class GalleryFiles {
         }
     }
 
+    public record Thumbnail(ImageRecord image, Long bytes, boolean failed) {}
+
+    public Thumbnail thumbnail(ImageRecord image, Context task, String bucketId) {
+        ImageRecord inspected = image;
+        try {
+            var bucket = bucketId == null ? null : settings.bucket(bucketId);
+            byte[] source = bucket == null ? local.read(image.url()) : r2.read(bucket, local.filename(image.url()));
+            var header = ImageHeader.inspect(image.mimeType(), source);
+            inspected = image.withThumbnail(null, header.width(), header.height());
+            byte[] output = encoder.encode(source, header);
+            if (output == null) return new Thumbnail(inspected, null, false);
+            String url = image.url().substring(0, image.url().lastIndexOf('.')) + ".thumb.webp";
+            var writer = new BatchWriter(task, bucketId, true);
+            boolean staged = writer.stage(url, bucketId);
+            if (bucket == null) {
+                if (!staged) local.markLocal(url);
+                local.writeLocal(url, output);
+            } else {
+                if (!staged) return new Thumbnail(inspected, null, true);
+                r2.put(bucket, local.filename(url), "image/webp", output);
+            }
+            return new Thumbnail(image.withThumbnail(url, header.width(), header.height()), (long) output.length, false);
+        } catch (Exception failure) {
+            if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+            return new Thumbnail(inspected, null, true);
+        }
+    }
+
     public void reportFallbacks(Context task, List<Fallback> fallbacks) {
         if (fallbacks != null) for (var f : fallbacks) report(OpsIssues.Kind.R2_FALLBACK, task, f.bucketId(), f.errorCode());
     }
 
     /** Called inside the task-completion transaction. Only the receipt's actual location becomes live. */
-    public void publish(ImageRecord image, Context task, String bucketId) {
-        db.update("INSERT INTO images(id,task_id,owner_id,url,bytes,image_json,bucket_id) VALUES(?,?,?,?,?,?,?)",
-                image.id(), task.taskId(), task.ownerId(), image.url(), image.bytes(), json.write(image), bucketId);
+    public void publish(ImageRecord image, Context task, String bucketId, Long thumbnailBytes) {
+        db.update("INSERT INTO images(id,task_id,owner_id,url,bytes,image_json,bucket_id,width,height,thumbnail_url,thumbnail_bytes) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                image.id(), task.taskId(), task.ownerId(), image.url(), image.bytes(), json.write(image), bucketId,
+                image.width(), image.height(), image.thumbnailUrl(), thumbnailBytes);
+        release(task, image.url(), bucketId);
+        if (image.thumbnailUrl() != null) release(task, image.thumbnailUrl(), bucketId);
+    }
+
+    private void release(Context task, String url, String bucketId) {
         String sql = "DELETE FROM file_deletions WHERE staged=TRUE AND task_id=? AND url=? AND ";
-        if (bucketId == null) db.update(sql + "bucket_id IS NULL", task.taskId(), image.url());
-        else db.update(sql + "bucket_id=?", task.taskId(), image.url(), bucketId);
+        if (bucketId == null) db.update(sql + "bucket_id IS NULL", task.taskId(), url);
+        else db.update(sql + "bucket_id=?", task.taskId(), url, bucketId);
     }
 
     /** Release any unpublished attempts (including an uncertain PUT on an otherwise successful task).
@@ -136,14 +179,14 @@ public class GalleryFiles {
 
     public Content read(String owner, String url) {
         var rows = db.query("SELECT i.image_json,i.bucket_id,i.task_id,t.channel_id FROM images i JOIN tasks t ON t.id=i.task_id " +
-                        "WHERE i.owner_id=? AND i.url=? AND (t.expires_at IS NULL OR t.expires_at>?)",
+                        "WHERE i.owner_id=? AND (i.url=? OR i.thumbnail_url=?) AND (t.expires_at IS NULL OR t.expires_at>?)",
                 (rs, n) -> new Located(json.read(rs.getString(1), ImageRecord.class), rs.getString(2), new Context(rs.getString(3), owner, rs.getString(4))),
-                owner, url, System.currentTimeMillis());
+                owner, url, url, System.currentTimeMillis());
         if (rows.isEmpty()) throw ApiException.notFound(); // No existence oracle and no alerts for expired/foreign/random URLs.
         var file = rows.getFirst();
         try {
             byte[] bytes = file.bucketId == null ? local.read(url) : r2.read(settings.bucket(file.bucketId), local.filename(url));
-            return new Content(file.image.mimeType(), bytes);
+            return new Content(url.endsWith(".thumb.webp") ? "image/webp" : file.image.mimeType(), bytes);
         } catch (RuntimeException failure) {
             report(OpsIssues.Kind.IMAGE_READ_FAILED, file.task, file.bucketId, code(failure));
             if (failure instanceof ApiException api && api.status() == 404) throw ApiException.notFound();
@@ -185,7 +228,7 @@ public class GalleryFiles {
             String taskId = local.filename(url).substring(0, 36);
             // A running task may still be writing a receipt. A terminal task cannot go back to running.
             if (db.queryForObject("SELECT COUNT(*) FROM tasks WHERE id=? AND status IN ('queued','running')", Integer.class, taskId) != 0) continue;
-            boolean published = db.queryForObject("SELECT COUNT(*) FROM images WHERE url=? AND bucket_id IS NULL", Integer.class, url) != 0;
+            boolean published = db.queryForObject("SELECT COUNT(*) FROM images WHERE (url=? OR thumbnail_url=?) AND bucket_id IS NULL", Integer.class, url, url) != 0;
             try {
                 if (!published) local.remove(url);
                 local.unmarkLocal(url);

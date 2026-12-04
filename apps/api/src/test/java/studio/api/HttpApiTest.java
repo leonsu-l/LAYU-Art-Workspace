@@ -71,6 +71,39 @@ class HttpApiTest {
                 .andExpect(status().isBadRequest());
     }
 
+    @Test void servesOnlyPublishedLiveObjectsWithPrivateNoStore() throws Exception {
+        Client admin = admin(), other = register(admin);
+        String owner = auth.session(admin.session.getValue()).id();
+        String task = UUID.randomUUID().toString(), image = UUID.randomUUID().toString();
+        String base = "/api/images/" + task + "_" + image;
+        byte[] original = studio.api.storage.ThumbnailEncoderTest.sample("oriented.jpeg");
+        byte[] thumbnail = studio.api.storage.ThumbnailEncoderTest.sample("small.webp");
+        var record = new studio.api.storage.ImageRecord(image, "now", "test", "model", "prompt", "image/jpeg",
+                original.length, base + ".jpg", null, null, base + ".thumb.webp", 24, 48);
+        db.update("INSERT INTO tasks(id,owner_id,status,request_hash,task_json,created_at,updated_at) VALUES(?,?,'succeeded','hash','{}','now','now')", task, owner);
+        db.update("INSERT INTO images(id,task_id,owner_id,url,bytes,image_json,width,height,thumbnail_url,thumbnail_bytes) VALUES(?,?,?,?,?,?,24,48,?,?)",
+                image, task, owner, record.url(), original.length, mapper.writeValueAsString(record), record.thumbnailUrl(), thumbnail.length);
+        local.writeLocal(record.url(), original);
+        local.writeLocal(record.thumbnailUrl(), thumbnail);
+        for (String url : java.util.List.of(record.url(), record.thumbnailUrl())) {
+            boolean thumb = url.equals(record.thumbnailUrl());
+            mvc.perform(with(admin, get(url))).andExpect(status().isOk())
+                    .andExpect(header().string("Cache-Control", "private, no-store"))
+                    .andExpect(content().contentType(thumb ? "image/webp" : "image/jpeg"))
+                    .andExpect(content().bytes(thumb ? thumbnail : original));
+            mvc.perform(with(other, get(url))).andExpect(status().isNotFound());
+        }
+        mvc.perform(with(admin, get(base + ".webp"))).andExpect(status().isNotFound());
+        mvc.perform(with(admin, get("/api/gallery"))).andExpect(jsonPath("$.images[0].thumbnailUrl").value(record.thumbnailUrl()))
+                .andExpect(jsonPath("$.images[0].width").value(24)).andExpect(jsonPath("$.images[0].height").value(48));
+        db.update("UPDATE tasks SET expires_at=0 WHERE id=?", task);
+        mvc.perform(with(admin, get(record.thumbnailUrl()))).andExpect(status().isNotFound());
+        mvc.perform(with(admin, get(record.url()))).andExpect(status().isNotFound());
+    }
+
+    @Autowired org.springframework.jdbc.core.JdbcTemplate db;
+    @Autowired studio.api.storage.ImageStorage local;
+
     @Test void sharedModelsAndSecretsAreControlledByAdministrator() throws Exception {
         Client admin = admin();
         String body = mapper.writeValueAsString(Map.of("scope", "shared", "provider", "gemini-compatible", "name", "Shared", "baseUrl", "http://localhost:9/v1beta", "apiKey", "shared-hidden-key", "enabledModels", java.util.List.of("manual-image-model")));

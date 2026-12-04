@@ -47,7 +47,9 @@ public class TaskController {
         return Map.of("deletedCount", tasks.deleteImages(owner(), new ArrayList<>(ids)));
     }
     @GetMapping("/images/{filename}") public ResponseEntity<byte[]> image(@PathVariable String filename) {
-        var image = tasks.readImage(owner(), "/api/images/" + filename);
+        String owner = owner();
+        if (!studio.api.storage.ImageFilename.valid(filename)) throw ApiException.notFound();
+        var image = tasks.readImage(owner, "/api/images/" + filename);
         return ResponseEntity.ok().contentType(MediaType.parseMediaType(image.mimeType()))
                 .header("Content-Security-Policy", "default-src 'none'; sandbox")
                 .body(image.bytes());

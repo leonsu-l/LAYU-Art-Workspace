@@ -127,7 +127,7 @@ public class StorageSettings {
 
     public ApplicationUsage applicationUsage(String id) {
         stored(id);
-        return db.queryForObject("SELECT COUNT(*),COALESCE(SUM(i.bytes),0) FROM images i JOIN tasks t ON t.id=i.task_id " +
+        return db.queryForObject("SELECT COUNT(*),COALESCE(SUM(i.bytes + COALESCE(i.thumbnail_bytes,0)),0) FROM images i JOIN tasks t ON t.id=i.task_id " +
                 "WHERE i.bucket_id=? AND (t.expires_at IS NULL OR t.expires_at>?)",
                 (rs, row) -> new ApplicationUsage(rs.getLong(1), rs.getLong(2)), id, System.currentTimeMillis());
     }

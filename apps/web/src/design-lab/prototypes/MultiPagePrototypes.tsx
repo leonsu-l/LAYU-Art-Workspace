@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import type { ProviderType } from '@nanobanana/shared/types/generation'
 import { Icon } from '../../components/Icon'
 import { AccountSkeleton, AccountShowcase } from '../../studio/AccountView'
-import { GalleryView } from '../../studio/GalleryView'
 import { LabIcon } from '../../studio/LabIcon'
+import { LabGalleryView } from '../components/LabGalleryView'
 import {
   CountStepper,
   M3PrimaryTabs,
@@ -30,8 +30,10 @@ import {
   MOCK_R2_BUCKETS,
   MOCK_TEMPLATES,
   type AdminIssueRecord,
+  type LabMediaSampleMode,
+  type LabOriginalLoadMode,
 } from '../mockData'
-import { formatRetentionPolicyText, getImageRetentionSummary } from '../utils/retentionFormat'
+import { formatBytes, formatRetentionPolicyText, getImageRetentionSummary } from '../utils/retentionFormat'
 import { AdminIssuesModule } from './AdminIssuesModule'
 import { AdminStorageModule } from './AdminStorageModule'
 import styles from '../../studio/Pages.module.css'
@@ -53,12 +55,20 @@ export type LabAdminTab =
    PAGE 2 · /gallery — 我的图库
    ========================================================================== */
 export function GalleryPrototype({
-  onGoWorkbench, onNotify, loadMode = 'ready', galleryScenario = 'mixed', onGalleryScenarioChange,
+  onGoWorkbench,
+  onNotify,
+  loadMode = 'ready',
+  galleryScenario = 'mixed',
+  originalLoadMode = 'normal',
+  sampleMode = 'mixed-fallback',
+  onGalleryScenarioChange,
 }: {
   onGoWorkbench: () => void
   onNotify: (payload: SnackbarPayload) => void
   loadMode?: LabLoadMode
   galleryScenario?: LabGalleryScenario
+  originalLoadMode?: LabOriginalLoadMode
+  sampleMode?: LabMediaSampleMode
   onGalleryScenarioChange?: (next: LabGalleryScenario) => void
 }) {
   const [selected, setSelected] = useState(['srv-2'])
@@ -67,11 +77,20 @@ export function GalleryPrototype({
   const [nowMs] = useState(() => Date.now())
   const simulate404 = galleryScenario === 'expired-404'
   const expiredKey = 'srv-1'
-  const items = galleryScenario === 'empty' ? [] : simulate404 && removed404
-    ? MOCK_GALLERY_ITEMS.filter((item) => item.key !== expiredKey)
-    : MOCK_GALLERY_ITEMS
+  const baseItems =
+    sampleMode === 'standard'
+      ? MOCK_GALLERY_ITEMS.filter((item) => item.thumbnailUrl !== null)
+      : MOCK_GALLERY_ITEMS
+  const items =
+    galleryScenario === 'empty'
+      ? []
+      : simulate404 && removed404
+        ? baseItems.filter((item) => item.key !== expiredKey)
+        : baseItems
   const policyDays = galleryScenario === 'permanent-policy' ? null : MOCK_GALLERY_RETENTION_DAYS
   const loading = loadMode === 'loading' || refreshing
+  const visibleKeySet = new Set(items.map((item) => item.key))
+  const activeSelected = selected.filter((k) => visibleKeySet.has(k))
 
   useEffect(() => {
     if (!refreshing) return
@@ -96,39 +115,80 @@ export function GalleryPrototype({
     setRemoved404(true)
     setSelected((keys) => keys.filter((key) => key !== expiredKey))
     onNotify({
-      tone: 'warning', message: '图片已失效（404），已移除预览，建议刷新图库。',
-      actionLabel: '刷新列表', onAction: restoreList,
+      tone: 'warning',
+      message: '图片已失效（404），已移除预览，建议刷新图库。',
+      actionLabel: '刷新列表',
+      onAction: restoreList,
     })
   }
 
-  return <GalleryView
-    key={galleryScenario}
-    items={items} selectedKeys={items.length ? selected : []} onSelection={setSelected}
-    onGoWorkbench={onGoWorkbench} onRefresh={() => setRefreshing(true)} isRefreshing={loading}
-    showListSkeleton={loading} showMediaSkeleton={loadMode === 'media-loading'} overlayId="lab-overlay-root"
-    retention={{
-      policyLabel: formatRetentionPolicyText(policyDays),
-      describe: (item) => getImageRetentionSummary(item.retentionDays, item.expiresAt, nowMs),
-    }}
-    notice={simulate404 && (
-      <div className={styles.galleryNoticeBanner} role="status">
-        <div className={styles.galleryNoticeText}>
-          <Icon name="alert-circle" size={16} />
-          <span><strong>图片加载失败（404）：</strong>图片可能已过期或被删除，打开失效图片时会自动移除并提示刷新列表。</span>
-        </div>
-        <RippleButton type="button" className={styles.tonalBtn} onClick={removed404 ? restoreList : removeExpiredImage}>
-          {removed404 ? '刷新恢复列表' : '模拟图片 404'}
-        </RippleButton>
-      </div>
-    )}
-    onBeforePreview={(item) => {
-      if (!simulate404 || item.key !== expiredKey) return true
-      removeExpiredImage()
-      return false
-    }}
-    onDownload={(item) => onNotify({ message: `已模拟下载原图：${item.key}` })}
-    onDeleteOne={(item) => onNotify({ tone: 'warning', message: `删除此作品将连带删除所属任务（共 ${item.groupCount} 张同组图片），无法撤销。` })}
-    onDeleteSelected={(items) => onNotify({ tone: 'warning', message: `删除所选 ${items.length} 张作品将按所属任务整组删除，无法撤销。` })} />
+  return (
+    <LabGalleryView
+      key={`${galleryScenario}-${sampleMode}`}
+      items={items}
+      selectedKeys={activeSelected}
+      onSelection={setSelected}
+      onGoWorkbench={onGoWorkbench}
+      onRefresh={() => setRefreshing(true)}
+      isRefreshing={loading}
+      showListSkeleton={loading}
+      showMediaSkeleton={loadMode === 'media-loading'}
+      overlayId="lab-overlay-root"
+      originalLoadMode={originalLoadMode}
+      retention={{
+        policyLabel: formatRetentionPolicyText(policyDays),
+        describe: (item) => getImageRetentionSummary(item.retentionDays, item.expiresAt, nowMs),
+      }}
+      notice={
+        simulate404 ? (
+          <div className={styles.galleryNoticeBanner} role="status">
+            <div className={styles.galleryNoticeText}>
+              <Icon name="alert-circle" size={16} />
+              <span>
+                <strong>图片加载失败（404）：</strong>
+                图片可能已过期或被删除，打开失效图片时会自动移除并提示刷新列表。
+              </span>
+            </div>
+            <RippleButton
+              type="button"
+              className={styles.tonalBtn}
+              onClick={removed404 ? restoreList : removeExpiredImage}
+            >
+              {removed404 ? '刷新恢复列表' : '模拟图片 404'}
+            </RippleButton>
+          </div>
+        ) : null
+      }
+      onBeforePreview={(item) => {
+        if (!simulate404 || item.key !== expiredKey) return true
+        removeExpiredImage()
+        return false
+      }}
+      onDownload={(item) =>
+        onNotify({
+          message: `已模拟下载原图：${item.key}（${item.width && item.height ? `${item.width} × ${item.height} · ` : ''}${formatBytes(item.bytes)}）`,
+        })
+      }
+      onRetrySuccess={(item) =>
+        onNotify({
+          tone: 'success',
+          message: `原图重试加载成功（${formatBytes(item.bytes)}）`,
+        })
+      }
+      onDeleteOne={(item) =>
+        onNotify({
+          tone: 'warning',
+          message: `删除此作品将连带删除所属任务（共 ${item.groupCount} 张同组图片），无法撤销。`,
+        })
+      }
+      onDeleteSelected={(selectedItems) =>
+        onNotify({
+          tone: 'warning',
+          message: `删除所选 ${selectedItems.length} 张作品将按所属任务整组删除，无法撤销。`,
+        })
+      }
+    />
+  )
 }
 
 /* ==========================================================================

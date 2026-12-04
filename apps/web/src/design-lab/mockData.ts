@@ -1,11 +1,20 @@
 import type { GeneratedImage, GenerateImageResult, GenerationTask } from '@nanobanana/shared/types/generation'
 import type {
+  AdminIssue,
+  AdminIssueErrorCode,
+  AdminIssueKind,
+  AdminIssueStatus,
   AdminUser,
+  BucketJurisdiction,
+  BucketUsage,
   Channel,
+  CloudflareUsageStatus,
   Invite,
   ModelCatalog,
   Quota,
+  R2BucketInfo,
   Settings,
+  StorageSettings,
   Template,
   Usage,
 } from '@nanobanana/shared/types/studio'
@@ -18,37 +27,277 @@ function isoOffset(offsetMs: number): string {
   return new Date(LAB_NOW_MS + offsetMs).toISOString()
 }
 
-function svgArtwork(title: string, bgStart: string, bgEnd: string, accent: string, shape: 'circle' | 'arch' | 'prism' | 'grid'): string {
+export type LabOriginalLoadMode = 'normal' | 'slow' | 'error'
+export type LabMediaSampleMode = 'standard' | 'mixed-fallback'
+export type LabMediaCategory = 'standard' | 'portrait' | 'square' | 'animated' | 'legacy' | 'mismatch'
+
+function svgArtwork({
+  title,
+  bgStart,
+  bgEnd,
+  accent,
+  shape,
+  width = 640,
+  height = 480,
+  highResDetail = true,
+}: {
+  title: string
+  bgStart: string
+  bgEnd: string
+  accent: string
+  shape: 'circle' | 'arch' | 'prism' | 'grid' | 'portrait'
+  width?: number
+  height?: number
+  highResDetail?: boolean
+}): string {
+  const cx = width / 2
+  const cy = height / 2
+  const minDim = Math.min(width, height)
+  const r = Math.round(minDim * 0.24)
+
   const motif =
     shape === 'circle'
-      ? `<circle cx="320" cy="210" r="115" fill="${accent}" opacity="0.88"/><circle cx="385" cy="175" r="56" fill="#fff" opacity="0.22"/>`
+      ? `<circle cx="${cx}" cy="${cy - 18}" r="${r}" fill="${accent}" opacity="0.88"/>
+         <circle cx="${cx + Math.round(r * 0.56)}" cy="${cy - Math.round(r * 0.34)}" r="${Math.round(r * 0.48)}" fill="#fff" opacity="0.22"/>`
       : shape === 'arch'
-        ? `<path d="M180 400V220a140 140 0 0 1 280 0v180Z" fill="${accent}" opacity="0.82"/><circle cx="320" cy="175" r="46" fill="#fff" opacity="0.28"/>`
+        ? `<path d="M${cx - r * 1.15} ${height - 52}V${cy - 10}a${r * 1.15} ${r * 1.15} 0 0 1 ${r * 2.3} 0v${height - 52 - (cy - 10)}Z" fill="${accent}" opacity="0.84"/>
+           <circle cx="${cx}" cy="${cy - Math.round(r * 0.46)}" r="${Math.round(r * 0.4)}" fill="#fff" opacity="0.28"/>`
         : shape === 'prism'
-          ? `<polygon points="320,75 470,340 170,340" fill="${accent}" opacity="0.85"/><polygon points="320,75 470,340 320,280" fill="#000" opacity="0.22"/>`
-          : `<rect x="175" y="105" width="130" height="130" rx="18" fill="${accent}" opacity="0.9"/><rect x="335" y="105" width="130" height="130" rx="65" fill="#fff" opacity="0.25"/><rect x="175" y="265" width="290" height="90" rx="18" fill="${accent}" opacity="0.5"/>`
+          ? `<polygon points="${cx},${Math.round(height * 0.16)} ${cx + Math.round(r * 1.35)},${Math.round(height * 0.74)} ${cx - Math.round(r * 1.35)},${Math.round(height * 0.74)}" fill="${accent}" opacity="0.85"/>
+             <polygon points="${cx},${Math.round(height * 0.16)} ${cx + Math.round(r * 1.35)},${Math.round(height * 0.74)} ${cx},${Math.round(height * 0.60)}" fill="#000" opacity="0.24"/>`
+          : shape === 'portrait'
+            ? `<rect x="${cx - r * 0.9}" y="${Math.round(height * 0.12)}" width="${r * 1.8}" height="${Math.round(height * 0.52)}" rx="${Math.round(r * 0.9)}" fill="${accent}" opacity="0.86"/>
+               <circle cx="${cx}" cy="${Math.round(height * 0.33)}" r="${Math.round(r * 0.44)}" fill="#fff" opacity="0.26"/>
+               <rect x="${cx - r * 0.9}" y="${Math.round(height * 0.69)}" width="${r * 1.8}" height="${Math.round(height * 0.16)}" rx="20" fill="#fff" opacity="0.14"/>`
+            : `<rect x="${cx - r * 1.25}" y="${cy - r * 1.1}" width="${r * 1.12}" height="${r * 1.12}" rx="18" fill="${accent}" opacity="0.9"/>
+               <rect x="${cx + r * 0.13}" y="${cy - r * 1.1}" width="${r * 1.12}" height="${r * 1.12}" rx="${Math.round(r * 0.56)}" fill="#fff" opacity="0.25"/>
+               <rect x="${cx - r * 1.25}" y="${cy + r * 0.2}" width="${r * 2.5}" height="${Math.round(r * 0.78)}" rx="18" fill="${accent}" opacity="0.52"/>`
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 480">
+  // Fine architectural hairline optics shown only in the high-res original layer
+  // so progressive Lightbox cross-fade reveals genuine optical clarity without jarring shifts.
+  const crispLayer = highResDetail
+    ? `<g stroke="#ffffff" stroke-opacity="0.14" stroke-width="1" fill="none">
+         <line x1="28" y1="28" x2="${width - 28}" y2="28"/>
+         <line x1="28" y1="${height - 28}" x2="${width - 28}" y2="${height - 28}"/>
+         <circle cx="${cx}" cy="${cy - 12}" r="${Math.round(r * 1.42)}" stroke-dasharray="3 5"/>
+         <line x1="${cx}" y1="28" x2="${cx}" y2="${height - 28}" stroke-opacity="0.08"/>
+       </g>
+       <circle cx="${cx - Math.round(r * 0.72)}" cy="${cy - Math.round(r * 0.68)}" r="3.5" fill="#ffffff" fill-opacity="0.72"/>`
+    : ''
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
     <defs>
       <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
         <stop offset="0%" stop-color="${bgStart}"/>
         <stop offset="100%" stop-color="${bgEnd}"/>
       </linearGradient>
     </defs>
-    <rect width="640" height="480" fill="url(#g)"/>
+    <rect width="${width}" height="${height}" fill="url(#g)"/>
     ${motif}
-    <text x="32" y="446" fill="#ffffff" fill-opacity="0.72" font-family="monospace" font-size="14">${title}</text>
+    ${crispLayer}
+    <text x="36" y="${height - 40}" fill="#ffffff" fill-opacity="0.72" font-family="monospace" font-size="${Math.round(Math.max(14, minDim * 0.022))}">${title}</text>
+  </svg>`
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+}
+
+/** Kinetic animated SVG simulating a looping GIF artwork (no static thumbnail generated). */
+function animatedGifArtwork(): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600">
+    <defs>
+      <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#131B36"/>
+        <stop offset="100%" stop-color="#090D19"/>
+      </linearGradient>
+      <radialGradient id="orb" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#B6C4FF" stop-opacity="0.95"/>
+        <stop offset="55%" stop-color="#3B6BFF" stop-opacity="0.55"/>
+        <stop offset="100%" stop-color="#3B6BFF" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="amber" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#FFDCC2" stop-opacity="0.9"/>
+        <stop offset="55%" stop-color="#FF9F43" stop-opacity="0.45"/>
+        <stop offset="100%" stop-color="#FF9F43" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
+    <rect width="800" height="600" fill="url(#bg)"/>
+    <g stroke="#B6C4FF" stroke-opacity="0.14" fill="none">
+      <circle cx="400" cy="290" r="185"/>
+      <circle cx="400" cy="290" r="128" stroke-dasharray="6 8"/>
+      <circle cx="400" cy="290" r="72"/>
+    </g>
+    <g>
+      <animateTransform attributeName="transform" type="rotate" from="0 400 290" to="360 400 290" dur="9s" repeatCount="indefinite"/>
+      <circle cx="400" cy="105" r="78" fill="url(#orb)"/>
+      <circle cx="400" cy="105" r="14" fill="#E8EEFF"/>
+    </g>
+    <g>
+      <animateTransform attributeName="transform" type="rotate" from="360 400 290" to="0 400 290" dur="6.5s" repeatCount="indefinite"/>
+      <circle cx="528" cy="290" r="64" fill="url(#amber)"/>
+      <circle cx="528" cy="290" r="10" fill="#FFE6D0"/>
+    </g>
+    <circle cx="400" cy="290" r="40" fill="#2754E6" opacity="0.9">
+      <animate attributeName="r" values="36;45;36" dur="3.2s" repeatCount="indefinite"/>
+    </circle>
+    <circle cx="400" cy="290" r="18" fill="#DCE2FF" opacity="0.92"/>
+    <text x="32" y="562" fill="#E3E5EC" fill-opacity="0.76" font-family="monospace" font-size="14">KINETIC ORBIT · LOOPING GIF · 800 × 600</text>
   </svg>`
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
 }
 
 export const MOCK_ARTWORKS = {
   single: '/studio-still-life.webp',
-  frame1: svgArtwork('FRAME 01 · ARCHITECTURAL STUDY', '#192647', '#0D1322', '#6D93FF', 'arch'),
-  frame2: svgArtwork('FRAME 02 · PRISM REFRACTION', '#1E2A38', '#11161E', '#F5B73B', 'prism'),
-  frame3: svgArtwork('FRAME 03 · SOLAR ECLIPSE', '#2C1814', '#140D0B', '#FF6B47', 'circle'),
-  frame4: svgArtwork('FRAME 04 · MODULAR FORM', '#172824', '#0C1412', '#34D399', 'grid'),
-  legacy: svgArtwork('ARCHIVE · CERAMIC STILL LIFE', '#211D38', '#100E1B', '#A78BFA', 'arch'),
+  singleThumb: '/studio-still-life.webp',
+  heroLandscapeOriginal: svgArtwork({
+    title: 'ATRIUM DAYLIGHT · 2560 × 1440 ORIGINAL',
+    bgStart: '#1A274A',
+    bgEnd: '#0D1322',
+    accent: '#6D93FF',
+    shape: 'arch',
+    width: 1600,
+    height: 900,
+    highResDetail: true,
+  }),
+  heroLandscapeThumb: svgArtwork({
+    title: 'ATRIUM DAYLIGHT · 16:9 STUDY',
+    bgStart: '#1A274A',
+    bgEnd: '#0D1322',
+    accent: '#6D93FF',
+    shape: 'arch',
+    width: 1280,
+    height: 720,
+    highResDetail: false,
+  }),
+  portraitOriginal: svgArtwork({
+    title: 'COBALT MONOLITH · 1536 × 2304 ORIGINAL',
+    bgStart: '#1B223C',
+    bgEnd: '#0E1220',
+    accent: '#8BA6FF',
+    shape: 'portrait',
+    width: 1024,
+    height: 1536,
+    highResDetail: true,
+  }),
+  portraitThumb: svgArtwork({
+    title: 'COBALT MONOLITH · 2:3 POSTER',
+    bgStart: '#1B223C',
+    bgEnd: '#0E1220',
+    accent: '#8BA6FF',
+    shape: 'portrait',
+    width: 854,
+    height: 1280,
+    highResDetail: false,
+  }),
+  frame1: svgArtwork({
+    title: 'FRAME 01 · ARCHITECTURAL STUDY',
+    bgStart: '#192647',
+    bgEnd: '#0D1322',
+    accent: '#6D93FF',
+    shape: 'arch',
+    width: 1024,
+    height: 1024,
+    highResDetail: true,
+  }),
+  frame1Thumb: svgArtwork({
+    title: 'FRAME 01 · ARCHITECTURAL STUDY',
+    bgStart: '#192647',
+    bgEnd: '#0D1322',
+    accent: '#6D93FF',
+    shape: 'arch',
+    width: 1024,
+    height: 1024,
+    highResDetail: false,
+  }),
+  frame2: svgArtwork({
+    title: 'FRAME 02 · PRISM REFRACTION',
+    bgStart: '#1E2A38',
+    bgEnd: '#11161E',
+    accent: '#F5B73B',
+    shape: 'prism',
+    width: 1024,
+    height: 1024,
+    highResDetail: true,
+  }),
+  frame2Thumb: svgArtwork({
+    title: 'FRAME 02 · PRISM REFRACTION',
+    bgStart: '#1E2A38',
+    bgEnd: '#11161E',
+    accent: '#F5B73B',
+    shape: 'prism',
+    width: 1024,
+    height: 1024,
+    highResDetail: false,
+  }),
+  frame3: svgArtwork({
+    title: 'FRAME 03 · SOLAR ECLIPSE',
+    bgStart: '#2C1814',
+    bgEnd: '#140D0B',
+    accent: '#FF6B47',
+    shape: 'circle',
+    width: 1024,
+    height: 1024,
+    highResDetail: true,
+  }),
+  frame3Thumb: svgArtwork({
+    title: 'FRAME 03 · SOLAR ECLIPSE',
+    bgStart: '#2C1814',
+    bgEnd: '#140D0B',
+    accent: '#FF6B47',
+    shape: 'circle',
+    width: 1024,
+    height: 1024,
+    highResDetail: false,
+  }),
+  frame4: svgArtwork({
+    title: 'FRAME 04 · MODULAR FORM',
+    bgStart: '#172824',
+    bgEnd: '#0C1412',
+    accent: '#34D399',
+    shape: 'grid',
+    width: 1024,
+    height: 1024,
+    highResDetail: true,
+  }),
+  frame4Thumb: svgArtwork({
+    title: 'FRAME 04 · MODULAR FORM',
+    bgStart: '#172824',
+    bgEnd: '#0C1412',
+    accent: '#34D399',
+    shape: 'grid',
+    width: 1024,
+    height: 1024,
+    highResDetail: false,
+  }),
+  mismatchOriginal: svgArtwork({
+    title: 'UPSTREAM SQUARE RETURN · 1024 × 1024',
+    bgStart: '#262038',
+    bgEnd: '#12101D',
+    accent: '#FFB780',
+    shape: 'prism',
+    width: 1024,
+    height: 1024,
+    highResDetail: true,
+  }),
+  mismatchThumb: svgArtwork({
+    title: 'UPSTREAM SQUARE RETURN · 1:1',
+    bgStart: '#262038',
+    bgEnd: '#12101D',
+    accent: '#FFB780',
+    shape: 'prism',
+    width: 1024,
+    height: 1024,
+    highResDetail: false,
+  }),
+  animatedGif: animatedGifArtwork(),
+  legacy: svgArtwork({
+    title: 'ARCHIVE · CERAMIC STILL LIFE (PRE-V7)',
+    bgStart: '#211D38',
+    bgEnd: '#100E1B',
+    accent: '#A78BFA',
+    shape: 'arch',
+    width: 1360,
+    height: 1024,
+    highResDetail: true,
+  }),
 }
 
 export const MOCK_CHANNELS: Channel[] = [
@@ -154,8 +403,15 @@ export const MOCK_QUOTA: Quota = {
 }
 
 export interface LabGeneratedImage extends GeneratedImage {
+  id: string
+  bytes: number
+  thumbnailUrl: string | null
+  thumbnailBytes?: number | null
+  width: number | null
+  height: number | null
   retentionDays?: number | null
   expiresAt?: string | null
+  mediaCategory?: LabMediaCategory
 }
 
 export interface LabGenerateImageResult extends Omit<GenerateImageResult, 'images'> {
@@ -167,31 +423,38 @@ export interface LabGenerationTask extends Omit<GenerationTask, 'result'> {
 }
 
 const EXPIRES_7D_SOON = isoOffset(18 * HOURS)
+const EXPIRES_7D_FRESH = isoOffset(6 * DAYS + 15 * HOURS)
 const EXPIRES_30D = isoOffset(28 * DAYS)
 
 export const MOCK_TASKS: LabGenerationTask[] = [
   {
     id: 'task-8f2a1c40',
     status: 'succeeded',
-    provider: 'openai-compatible',
-    model: 'gpt-image-2.5-flare',
-    prompt: '极简建筑美术馆中庭，清晨低角度阳光穿透磨砂玻璃天窗，地面形成几何光影，胶片质感',
+    provider: 'gemini-compatible',
+    model: 'gemini-nano-banana-2.1',
+    prompt: '极简建筑美术馆中庭，清晨低角度阳光穿透磨砂玻璃天窗，地面形成几何光影，中画幅 2K 胶片质感',
     createdAt: isoOffset(-6 * DAYS - 6 * HOURS),
     updatedAt: isoOffset(-6 * DAYS - 6 * HOURS),
     expectedImageCount: 1,
-    expectedAspectRatio: '4:3',
-    requestedSize: '1536x1024',
+    expectedAspectRatio: '16:9',
     referenceImageCount: 0,
     result: {
-      provider: 'openai-compatible',
-      model: 'gpt-image-2.5-flare',
+      provider: 'gemini-compatible',
+      model: 'gemini-nano-banana-2.1',
       createdAt: isoOffset(-6 * DAYS - 6 * HOURS),
       images: [
         {
-          mimeType: 'image/webp',
-          url: MOCK_ARTWORKS.single,
+          id: 'img-hero-2560',
+          mimeType: 'image/png',
+          url: MOCK_ARTWORKS.heroLandscapeOriginal,
+          thumbnailUrl: MOCK_ARTWORKS.heroLandscapeThumb,
+          width: 2560,
+          height: 1440,
+          bytes: Math.round(4.8 * 1024 * 1024),
+          thumbnailBytes: 148 * 1024,
           retentionDays: 7,
           expiresAt: EXPIRES_7D_SOON,
+          mediaCategory: 'standard',
         },
       ],
     },
@@ -213,10 +476,123 @@ export const MOCK_TASKS: LabGenerationTask[] = [
       model: 'gpt-image-2.5-flare',
       createdAt: isoOffset(-2 * DAYS),
       images: [
-        { mimeType: 'image/svg+xml', url: MOCK_ARTWORKS.frame1, retentionDays: 30, expiresAt: EXPIRES_30D },
-        { mimeType: 'image/svg+xml', url: MOCK_ARTWORKS.frame2, retentionDays: 30, expiresAt: EXPIRES_30D },
-        { mimeType: 'image/svg+xml', url: MOCK_ARTWORKS.frame3, retentionDays: 30, expiresAt: EXPIRES_30D },
-        { mimeType: 'image/svg+xml', url: MOCK_ARTWORKS.frame4, retentionDays: 30, expiresAt: EXPIRES_30D },
+        {
+          id: 'img-batch-1',
+          mimeType: 'image/png',
+          url: MOCK_ARTWORKS.frame1,
+          thumbnailUrl: MOCK_ARTWORKS.frame1Thumb,
+          width: 1024,
+          height: 1024,
+          bytes: Math.round(2.42 * 1024 * 1024),
+          thumbnailBytes: 112 * 1024,
+          retentionDays: 30,
+          expiresAt: EXPIRES_30D,
+          mediaCategory: 'square',
+        },
+        {
+          id: 'img-batch-2',
+          mimeType: 'image/png',
+          url: MOCK_ARTWORKS.frame2,
+          thumbnailUrl: MOCK_ARTWORKS.frame2Thumb,
+          width: 1024,
+          height: 1024,
+          bytes: Math.round(2.18 * 1024 * 1024),
+          thumbnailBytes: 98 * 1024,
+          retentionDays: 30,
+          expiresAt: EXPIRES_30D,
+          mediaCategory: 'square',
+        },
+        {
+          id: 'img-batch-3',
+          mimeType: 'image/png',
+          url: MOCK_ARTWORKS.frame3,
+          thumbnailUrl: MOCK_ARTWORKS.frame3Thumb,
+          width: 1024,
+          height: 1024,
+          bytes: Math.round(2.35 * 1024 * 1024),
+          thumbnailBytes: 106 * 1024,
+          retentionDays: 30,
+          expiresAt: EXPIRES_30D,
+          mediaCategory: 'square',
+        },
+        {
+          id: 'img-batch-4',
+          mimeType: 'image/png',
+          url: MOCK_ARTWORKS.frame4,
+          thumbnailUrl: MOCK_ARTWORKS.frame4Thumb,
+          width: 1024,
+          height: 1024,
+          bytes: Math.round(2.09 * 1024 * 1024),
+          thumbnailBytes: 94 * 1024,
+          retentionDays: 30,
+          expiresAt: EXPIRES_30D,
+          mediaCategory: 'square',
+        },
+      ],
+    },
+  },
+  {
+    id: 'task-size-warn-01',
+    status: 'succeeded',
+    provider: 'openai-compatible',
+    model: 'gpt-image-1.5',
+    prompt: '玻璃棱镜在暗房中折射出暖琥珀与钴蓝光斑（请求 1536×1024，上游实际返回 1024×1024）',
+    createdAt: isoOffset(-9 * HOURS),
+    updatedAt: isoOffset(-9 * HOURS),
+    expectedImageCount: 1,
+    expectedAspectRatio: '4:3',
+    requestedSize: '1536x1024',
+    referenceImageCount: 0,
+    result: {
+      provider: 'openai-compatible',
+      model: 'gpt-image-1.5',
+      createdAt: isoOffset(-9 * HOURS),
+      images: [
+        {
+          id: 'img-size-mismatch',
+          mimeType: 'image/png',
+          url: MOCK_ARTWORKS.mismatchOriginal,
+          thumbnailUrl: MOCK_ARTWORKS.mismatchThumb,
+          width: 1024,
+          height: 1024,
+          bytes: Math.round(3.15 * 1024 * 1024),
+          thumbnailBytes: 116 * 1024,
+          retentionDays: 7,
+          expiresAt: EXPIRES_7D_FRESH,
+          mediaCategory: 'mismatch',
+        },
+      ],
+    },
+  },
+  {
+    id: 'task-gif-loop-01',
+    status: 'succeeded',
+    provider: 'gemini-compatible',
+    model: 'gemini-nano-banana-2.1',
+    prompt: '深蓝展厅中的动态光轨装置，双星环绕缓慢旋转的极简动效循环（GIF 动图直出）',
+    createdAt: isoOffset(-5 * HOURS),
+    updatedAt: isoOffset(-5 * HOURS),
+    expectedImageCount: 1,
+    expectedAspectRatio: '4:3',
+    referenceImageCount: 0,
+    result: {
+      provider: 'gemini-compatible',
+      model: 'gemini-nano-banana-2.1',
+      createdAt: isoOffset(-5 * HOURS),
+      images: [
+        {
+          id: 'img-gif-loop',
+          mimeType: 'image/gif',
+          url: MOCK_ARTWORKS.animatedGif,
+          thumbnailUrl: null,
+          thumbnailBytes: null,
+          width: 800,
+          height: 600,
+          bytes: Math.round(2.12 * 1024 * 1024),
+          retentionDays: 30,
+          expiresAt: EXPIRES_30D,
+          mediaCategory: 'animated',
+        },
       ],
     },
   },
@@ -225,7 +601,7 @@ export const MOCK_TASKS: LabGenerationTask[] = [
     status: 'succeeded',
     provider: 'gemini-compatible',
     model: 'gemini-nano-banana-2.1',
-    prompt: '宋代青瓷茶具与粗陶托盘静物研究，柔和窗侧光',
+    prompt: '宋代青瓷茶具与粗陶托盘静物研究，柔和窗侧光（升级前存量旧图，无缩略图与宽高元数据）',
     createdAt: isoOffset(-45 * DAYS),
     updatedAt: isoOffset(-45 * DAYS),
     expectedImageCount: 1,
@@ -235,8 +611,20 @@ export const MOCK_TASKS: LabGenerationTask[] = [
       provider: 'gemini-compatible',
       model: 'gemini-nano-banana-2.1',
       createdAt: isoOffset(-45 * DAYS),
-      // Deliberately omit retentionDays & expiresAt to verify legacy permanent fallback
-      images: [{ mimeType: 'image/svg+xml', url: MOCK_ARTWORKS.legacy }],
+      // Deliberately omit retentionDays/expiresAt and set thumbnailUrl/width/height to null
+      images: [
+        {
+          id: 'img-legacy-01',
+          mimeType: 'image/png',
+          url: MOCK_ARTWORKS.legacy,
+          thumbnailUrl: null,
+          thumbnailBytes: null,
+          width: null,
+          height: null,
+          bytes: Math.round(1.62 * 1024 * 1024),
+          mediaCategory: 'legacy',
+        },
+      ],
     },
   },
   {
@@ -293,94 +681,193 @@ export interface MockGalleryItem {
   key: string
   taskId: string
   url: string
+  thumbnailUrl: string | null
+  width: number | null
+  height: number | null
+  mimeType: string
   prompt: string
   model: string
   createdAt: string
   bytes: number
-  dimensions: string
+  /** Internal lab reference for demonstrating thumbnail byte savings; never exposed in user stats. */
+  thumbnailBytes?: number | null
+  dimensions?: string
   groupCount: number
   retentionDays?: number | null
   expiresAt?: string | null
+  mediaCategory: LabMediaCategory
 }
 
 export const MOCK_GALLERY_ITEMS: MockGalleryItem[] = [
   {
     key: 'srv-1',
     taskId: 'task-8f2a1c40',
-    url: MOCK_ARTWORKS.single,
-    prompt: '极简建筑美术馆中庭，清晨低角度阳光穿透磨砂玻璃天窗，地面形成几何光影，中画幅胶片质感',
-    model: 'gpt-image-2.5-flare',
+    url: MOCK_ARTWORKS.heroLandscapeOriginal,
+    thumbnailUrl: MOCK_ARTWORKS.heroLandscapeThumb,
+    width: 2560,
+    height: 1440,
+    mimeType: 'image/png',
+    prompt: '极简建筑美术馆中庭，清晨低角度阳光穿透磨砂玻璃天窗，地面形成几何光影，中画幅 2K 胶片质感',
+    model: 'gemini-nano-banana-2.1',
     createdAt: isoOffset(-6 * DAYS - 6 * HOURS),
-    bytes: 1840 * 1024,
-    dimensions: '1536 × 1024',
+    bytes: Math.round(4.8 * 1024 * 1024),
+    thumbnailBytes: 148 * 1024,
+    dimensions: '2560 × 1440',
     groupCount: 1,
     retentionDays: 7,
     expiresAt: EXPIRES_7D_SOON,
+    mediaCategory: 'standard',
+  },
+  {
+    key: 'srv-photo',
+    taskId: 'task-photo-02',
+    url: MOCK_ARTWORKS.single,
+    thumbnailUrl: MOCK_ARTWORKS.singleThumb,
+    width: 1536,
+    height: 1024,
+    mimeType: 'image/webp',
+    prompt: '薰衣草紫圆柱底座上的雕塑感剥皮香蕉静物摄影，柔和工作室斜侧光与细腻阴影',
+    model: 'gpt-image-2.5-flare',
+    createdAt: isoOffset(-1 * DAYS - 3 * HOURS),
+    bytes: Math.round(3.42 * 1024 * 1024),
+    thumbnailBytes: 128 * 1024,
+    dimensions: '1536 × 1024',
+    groupCount: 1,
+    retentionDays: 7,
+    expiresAt: EXPIRES_7D_FRESH,
+    mediaCategory: 'standard',
+  },
+  {
+    key: 'srv-portrait',
+    taskId: 'task-portrait-09',
+    url: MOCK_ARTWORKS.portraitOriginal,
+    thumbnailUrl: MOCK_ARTWORKS.portraitThumb,
+    width: 1536,
+    height: 2304,
+    mimeType: 'image/png',
+    prompt: '钴蓝石材雕塑立柱与柔和漫反射工作室布光，竖版展览海报构图',
+    model: 'gemini-nano-banana-2.1',
+    createdAt: isoOffset(-14 * HOURS),
+    bytes: Math.round(4.18 * 1024 * 1024),
+    thumbnailBytes: 136 * 1024,
+    dimensions: '1536 × 2304',
+    groupCount: 1,
+    retentionDays: 30,
+    expiresAt: EXPIRES_30D,
+    mediaCategory: 'portrait',
+  },
+  {
+    key: 'srv-gif',
+    taskId: 'task-gif-loop-01',
+    url: MOCK_ARTWORKS.animatedGif,
+    thumbnailUrl: null,
+    width: 800,
+    height: 600,
+    mimeType: 'image/gif',
+    prompt: '深蓝展厅中的动态光轨装置，双星环绕缓慢旋转的极简动效循环',
+    model: 'gemini-nano-banana-2.1',
+    createdAt: isoOffset(-5 * HOURS),
+    bytes: Math.round(2.12 * 1024 * 1024),
+    thumbnailBytes: null,
+    dimensions: '800 × 600',
+    groupCount: 1,
+    retentionDays: 30,
+    expiresAt: EXPIRES_30D,
+    mediaCategory: 'animated',
   },
   {
     key: 'srv-2',
     taskId: 'task-5c9e0b12',
     url: MOCK_ARTWORKS.frame1,
+    thumbnailUrl: MOCK_ARTWORKS.frame1Thumb,
+    width: 1024,
+    height: 1024,
+    mimeType: 'image/png',
     prompt: '四组现代工业设计材质探索：阳极氧化铝、磨砂玻璃与暖白陶瓷的光影构成',
     model: 'gpt-image-2.5-flare',
     createdAt: isoOffset(-2 * DAYS),
-    bytes: 1420 * 1024,
+    bytes: Math.round(2.42 * 1024 * 1024),
+    thumbnailBytes: 112 * 1024,
     dimensions: '1024 × 1024',
     groupCount: 4,
     retentionDays: 30,
     expiresAt: EXPIRES_30D,
+    mediaCategory: 'square',
   },
   {
     key: 'srv-3',
     taskId: 'task-5c9e0b12',
     url: MOCK_ARTWORKS.frame2,
+    thumbnailUrl: MOCK_ARTWORKS.frame2Thumb,
+    width: 1024,
+    height: 1024,
+    mimeType: 'image/png',
     prompt: '四组现代工业设计材质探索：阳极氧化铝、磨砂玻璃与暖白陶瓷的光影构成',
     model: 'gpt-image-2.5-flare',
     createdAt: isoOffset(-2 * DAYS),
-    bytes: 1380 * 1024,
+    bytes: Math.round(2.18 * 1024 * 1024),
+    thumbnailBytes: 98 * 1024,
     dimensions: '1024 × 1024',
     groupCount: 4,
     retentionDays: 30,
     expiresAt: EXPIRES_30D,
+    mediaCategory: 'square',
   },
   {
     key: 'srv-4',
     taskId: 'task-5c9e0b12',
     url: MOCK_ARTWORKS.frame3,
+    thumbnailUrl: MOCK_ARTWORKS.frame3Thumb,
+    width: 1024,
+    height: 1024,
+    mimeType: 'image/png',
     prompt: '四组现代工业设计材质探索：阳极氧化铝、磨砂玻璃与暖白陶瓷的光影构成',
     model: 'gpt-image-2.5-flare',
     createdAt: isoOffset(-2 * DAYS),
-    bytes: 1410 * 1024,
+    bytes: Math.round(2.35 * 1024 * 1024),
+    thumbnailBytes: 106 * 1024,
     dimensions: '1024 × 1024',
     groupCount: 4,
     retentionDays: 30,
     expiresAt: EXPIRES_30D,
+    mediaCategory: 'square',
   },
   {
     key: 'srv-5',
     taskId: 'task-5c9e0b12',
     url: MOCK_ARTWORKS.frame4,
+    thumbnailUrl: MOCK_ARTWORKS.frame4Thumb,
+    width: 1024,
+    height: 1024,
+    mimeType: 'image/png',
     prompt: '四组现代工业设计材质探索：阳极氧化铝、磨砂玻璃与暖白陶瓷的光影构成',
     model: 'gpt-image-2.5-flare',
     createdAt: isoOffset(-2 * DAYS),
-    bytes: 1350 * 1024,
+    bytes: Math.round(2.09 * 1024 * 1024),
+    thumbnailBytes: 94 * 1024,
     dimensions: '1024 × 1024',
     groupCount: 4,
     retentionDays: 30,
     expiresAt: EXPIRES_30D,
+    mediaCategory: 'square',
   },
   {
     key: 'srv-6',
     taskId: 'task-legacy-01',
     url: MOCK_ARTWORKS.legacy,
-    prompt: '宋代青瓷茶具与粗陶托盘静物研究，柔和窗侧光',
+    thumbnailUrl: null,
+    width: null,
+    height: null,
+    mimeType: 'image/png',
+    prompt: '宋代青瓷茶具与粗陶托盘静物研究，柔和窗侧光（升级前存量作品，无缩略图与宽高元数据）',
     model: 'gemini-nano-banana-2.1',
     createdAt: isoOffset(-45 * DAYS),
-    bytes: 1620 * 1024,
-    dimensions: '1360 × 1024',
+    bytes: Math.round(1.62 * 1024 * 1024),
+    thumbnailBytes: null,
     groupCount: 1,
     retentionDays: null,
     expiresAt: null,
+    mediaCategory: 'legacy',
   },
 ]
 
@@ -426,45 +913,15 @@ export const MOCK_ADMIN_USAGE: Usage = {
    ADMIN STORAGE & CLOUDFLARE R2 BUCKETS (/api/admin/storage/*)
    ========================================================================== */
 
-export type BucketJurisdiction = 'default' | 'eu' | 'fedramp'
-
-export interface StorageSettingsContract {
-  activeBucketId: string | null
-  retentionDays: number | null
+export type {
+  BucketJurisdiction,
+  CloudflareUsageStatus,
+  R2BucketInfo,
+  StorageSettings as StorageSettingsContract,
+  BucketUsage as BucketUsageContract,
 }
 
-export interface R2BucketInfo {
-  id: string
-  accountId: string
-  bucketName: string
-  jurisdiction: BucketJurisdiction
-  hasAccessKeyId: boolean
-  hasSecretAccessKey: boolean
-  hasAnalyticsToken: boolean
-}
-
-export type CloudflareUsageStatus =
-  | 'available'
-  | 'not_configured'
-  | 'forbidden'
-  | 'no_data'
-  | 'unavailable'
-
-export interface BucketUsageContract {
-  application: {
-    imageCount: number
-    totalBytes: number
-  }
-  cloudflare: {
-    status: CloudflareUsageStatus
-    payloadBytes: number | null
-    metadataBytes: number | null
-    objectCount: number | null
-    sampledAt: string | null
-  }
-}
-
-export const MOCK_STORAGE_SETTINGS: StorageSettingsContract = {
+export const MOCK_STORAGE_SETTINGS: StorageSettings = {
   activeBucketId: 'bkt-00000001-4a2b-4c3d-8e1f-000000000001',
   retentionDays: 7,
 }
@@ -508,19 +965,20 @@ export const MOCK_R2_BUCKETS: R2BucketInfo[] = [
   },
 ]
 
-export const MOCK_BUCKET_USAGE: Record<string, BucketUsageContract> = {
+export const MOCK_BUCKET_USAGE: Record<string, BucketUsage> = {
   'bkt-00000001-4a2b-4c3d-8e1f-000000000001': {
-    application: { imageCount: 48, totalBytes: 124_800_000 },
+    // application.totalBytes includes originals + .thumb.webp; imageCount counts original artworks only
+    application: { imageCount: 48, totalBytes: 129_640_000 },
     cloudflare: {
       status: 'available',
       payloadBytes: 132_450_000,
-      metadataBytes: 540_200,
-      objectCount: 52,
+      metadataBytes: 612_400,
+      objectCount: 92,
       sampledAt: isoOffset(-3 * HOURS),
     },
   },
   'bkt-00000002-4a2b-4c3d-8e1f-000000000002': {
-    application: { imageCount: 12, totalBytes: 31_200_000 },
+    application: { imageCount: 12, totalBytes: 32_580_000 },
     cloudflare: {
       status: 'not_configured',
       payloadBytes: null,
@@ -558,52 +1016,38 @@ export const MOCK_BUCKET_USAGE: Record<string, BucketUsageContract> = {
  */
 export const MOCK_BUCKET_DELETE_BLOCK_REASONS: Record<string, string> = {
   'bkt-00000002-4a2b-4c3d-8e1f-000000000002':
-    '这个桶里还有 12 张未过期图片，暂时不能删。',
+    '这个桶里还有 12 张未过期图片（含缩略图），暂时不能删。',
   'bkt-00000003-4a2b-4c3d-8e1f-000000000003':
-    '虽然有效图片数为 0，但还有待清理的旧文件或未确认任务，暂时不能删。',
+    '虽然有效图片数为 0，但还有待清理的旧文件或未确认任务（含缩略图复删记录），暂时不能删。',
 }
 
 /* ==========================================================================
    ADMIN OPERATIONAL ISSUES (/api/admin/issues/*)
    ========================================================================== */
 
-export type AdminIssueKind =
-  | 'GENERATION_FAILED'
-  | 'R2_FALLBACK'
-  | 'IMAGE_WRITE_FAILED'
-  | 'IMAGE_READ_FAILED'
-  | 'IMAGE_DELETE_FAILED'
-
-export type AdminIssueStatus = 'open' | 'resolved'
-
-export type AdminIssueErrorCode =
-  | 'AUTH'
-  | 'VALIDATION'
-  | 'CONFLICT'
-  | 'RATE_LIMIT'
-  | 'NETWORK'
-  | 'BAD_RESPONSE'
-  | 'STORAGE'
-  | 'UNSUPPORTED'
-  | 'UNKNOWN'
-
-export interface AdminIssueRecord {
-  id: string
-  kind: AdminIssueKind
-  taskId: string | null
-  ownerId: string | null
-  channelId: string | null
-  bucketId: string | null
-  errorCode: AdminIssueErrorCode
-  status: AdminIssueStatus
-  occurrences: number
-  firstSeen: number
-  lastSeen: number
-  impact: string
-  advice: string
+export type {
+  AdminIssueKind,
+  AdminIssueStatus,
+  AdminIssueErrorCode,
+  AdminIssue as AdminIssueRecord,
 }
 
-export const MOCK_ADMIN_ISSUES: AdminIssueRecord[] = [
+export const MOCK_ADMIN_ISSUES: AdminIssue[] = [
+  {
+    id: 'iss-10000000-4a2b-4c3d-8e1f-000000000000',
+    kind: 'THUMBNAIL_FAILED',
+    taskId: '8f2a1c40-7b30-4e92-910a-000000000099',
+    ownerId: 'u-2',
+    channelId: 'ch-shared-gemini',
+    bucketId: 'bkt-00000001-4a2b-4c3d-8e1f-000000000001',
+    errorCode: 'STORAGE',
+    status: 'open',
+    occurrences: 3,
+    firstSeen: LAB_NOW_MS - 50 * 60_000,
+    lastSeen: LAB_NOW_MS - 6 * 60_000,
+    impact: '缩略图生成或保存失败，图库将显示原图。',
+    advice: '检查 WebP 编码工具、资源限制及存储可用性。',
+  },
   {
     id: 'iss-10000001-4a2b-4c3d-8e1f-000000000001',
     kind: 'R2_FALLBACK',

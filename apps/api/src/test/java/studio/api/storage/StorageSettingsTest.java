@@ -5,11 +5,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.transaction.support.TransactionTemplate;
 import studio.api.auth.AuthService;
 import studio.api.common.ApiException;
@@ -32,11 +30,7 @@ class StorageSettingsTest {
         var ds = new DriverManagerDataSource("jdbc:h2:mem:storage_settings;DB_CLOSE_DELAY=-1;MODE=PostgreSQL", "sa", "");
         db = new JdbcTemplate(ds);
         db.execute("DROP ALL OBJECTS");
-        new ResourceDatabasePopulator(new ClassPathResource("db/migration/V1__tasks_and_gallery.sql"),
-                new ClassPathResource("db/migration/V2__accounts_channels_and_quotas.sql"),
-                new ClassPathResource("db/migration/V3__stable_queue_order.sql"),
-                new ClassPathResource("db/migration/V4__storage_settings.sql"),
-                new ClassPathResource("db/migration/V5__image_locations_and_expiry.sql")).execute(ds);
+        org.flywaydb.core.Flyway.configure().dataSource(ds).load().migrate();
         var tx = new TransactionTemplate(new DataSourceTransactionManager(ds));
         settings = new StorageSettings(db, new DatabaseTransactions(db, tx), new SecretBox(temp.toString(), ""));
     }
@@ -106,7 +100,8 @@ class StorageSettingsTest {
         db.update("UPDATE tasks SET write_bucket_id=NULL WHERE id='pending'");
         db.update("INSERT INTO tasks(id,owner_id,status,request_hash,task_json,created_at,updated_at,expires_at) VALUES('expired','u','succeeded','h','{}','now','now',?)", System.currentTimeMillis() - 1000);
         db.update("INSERT INTO images(id,task_id,owner_id,url,bytes,image_json,bucket_id) VALUES('a','pending','u','/a',12,'{}',?),('b','expired','u','/b',100,'{}',?)", b.id(), b.id());
-        assertEquals(new StorageSettings.ApplicationUsage(1, 12), settings.applicationUsage(b.id()));
+        db.update("UPDATE images SET thumbnail_url='/a.thumb.webp',thumbnail_bytes=5 WHERE id='a'");
+        assertEquals(new StorageSettings.ApplicationUsage(1, 17), settings.applicationUsage(b.id()));
         assertEquals(409, assertThrows(ApiException.class, () -> settings.delete(b.id())).status());
         db.update("DELETE FROM images");
         db.update("INSERT INTO file_deletions(url,bucket_id) VALUES('/pending',?)", b.id());
