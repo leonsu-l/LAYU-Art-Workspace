@@ -184,7 +184,7 @@ function App() {
         </footer>
       </aside>
       <section className={work.proStage} aria-label="结果画布"><div className={work.stageCard}>
-        <ResultPanel onImageLoadError={refreshTasks} loading={!hasDiscovered && !connectionError} isGenerating={isGenerating} isSubmitting={isSubmitting} taskStatus={selectedTask?.status} model={(isSubmitting ? activeProfile.model : selectedTask?.model) || activeProfile.model}
+        <ResultPanel onImageLoadError={refreshTasks} loading={!hasDiscovered && !connectionError} isGenerating={isGenerating} isSubmitting={isSubmitting} taskStatus={selectedTask?.status} taskId={isSubmitting ? undefined : selectedTask?.id} prompt={isSubmitting ? undefined : selectedTask?.prompt} model={(isSubmitting ? activeProfile.model : selectedTask?.model) || activeProfile.model}
           result={result} error={error} expectedImageCount={expectedImageCount} expectedAspectRatio={expectedAspectRatio} requestedSize={isSubmitting ? undefined : selectedTask?.requestedSize}
           onUseIdea={handleUseIdea} onClearResult={() => { clearResult(); notify({message: '已清空画布，可从任务胶卷重新查看。'}) }} />
         <TaskRoll tasks={tasks} selectedTask={selectedTask} loading={!hasDiscovered && !connectionError} isSubmitting={isSubmitting} isRefreshing={isRefreshing} deletingTaskId={deletingTaskId}

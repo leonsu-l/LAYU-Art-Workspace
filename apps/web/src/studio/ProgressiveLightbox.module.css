@@ -1,0 +1,244 @@
+/* ==========================================================================
+   Production Progressive Fullscreen Lightbox — Layers, Status HUD & Mobile
+   Works together with base lightbox scrim/backdrop/surface styles in
+   Pages.module.css and container-morph transitions in lightboxTransition.ts.
+   ========================================================================== */
+
+.progressiveFrame {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  max-height: 100%;
+  cursor: pointer;
+  user-select: none;
+}
+
+.progressiveBaseImg {
+  display: block;
+  max-width: calc(100vw - clamp(20px, 4vw, 44px));
+  max-height: calc(100svh - clamp(20px, 4vw, 44px));
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 16px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.56);
+  transition: filter 260ms var(--md-sys-motion-easing-standard);
+}
+
+.progressiveBaseSoft {
+  filter: blur(0.6px) saturate(0.98);
+}
+
+.progressiveOriginalImg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 16px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 240ms var(--md-sys-motion-easing-emphasized-decelerate);
+}
+
+.progressiveOriginalReady {
+  opacity: 1;
+}
+
+.hudTopBarLayout {
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: 8px;
+}
+
+.hudPrimaryRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+  pointer-events: none;
+}
+
+.hudStatusWrap {
+  display: inline-flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+.hudSubMetaResponsive {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+}
+
+.hudStatePill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background-color: rgba(18, 21, 30, 0.64);
+  backdrop-filter: blur(18px) saturate(145%);
+  color: #F2F4FA;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    opacity 180ms var(--md-sys-motion-easing-standard),
+    transform 200ms var(--md-sys-motion-easing-standard),
+    background-color 180ms var(--md-sys-motion-easing-standard),
+    border-color 180ms var(--md-sys-motion-easing-standard);
+}
+
+.hudStatePillLoading {
+  border-color: rgba(182, 196, 255, 0.32);
+  background-color: rgba(20, 29, 54, 0.72);
+  color: #DCE2FF;
+}
+
+.hudStatePillReady {
+  border-color: rgba(182, 196, 255, 0.28);
+  background-color: rgba(18, 24, 42, 0.66);
+  color: #E8EEFF;
+  font-family: var(--md-ref-typeface-mono);
+}
+
+.hudStatePillDirect {
+  border-color: rgba(255, 255, 255, 0.2);
+  background-color: rgba(20, 23, 34, 0.66);
+  color: #F2F4FA;
+  font-family: var(--md-ref-typeface-mono);
+}
+
+.hudStatePillError {
+  border-color: rgba(255, 183, 128, 0.42);
+  background-color: rgba(54, 30, 12, 0.78);
+  color: #FFDCC2;
+  padding-right: 6px;
+}
+
+.hudSpinner {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 1.8px solid rgba(182, 196, 255, 0.28);
+  border-top-color: #B6C4FF;
+  animation: lightbox-spin 760ms linear infinite;
+  flex-shrink: 0;
+}
+
+@keyframes lightbox-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.hudReadyDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: #6EE7B7;
+  box-shadow: 0 0 8px rgba(110, 231, 183, 0.6);
+  flex-shrink: 0;
+}
+
+.hudDirectDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: #B6C4FF;
+  flex-shrink: 0;
+}
+
+.hudRetryBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 220, 194, 0.36);
+  border-radius: 999px;
+  background-color: rgba(255, 183, 128, 0.22);
+  color: #FFEAD9;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms var(--md-sys-motion-easing-standard);
+}
+
+.hudRetryBtn:hover {
+  background-color: rgba(255, 183, 128, 0.36);
+}
+
+.hudDeleteBtn:hover:not(:disabled) {
+  background-color: rgba(239, 68, 68, 0.28);
+  border-color: rgba(255, 180, 171, 0.42);
+  color: #FFDAD6;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hudSpinner {
+    animation: none;
+    border-top-color: #B6C4FF;
+    border-right-color: #B6C4FF;
+  }
+
+  .progressiveOriginalImg,
+  .progressiveBaseImg {
+    transition: none;
+  }
+}
+
+@media (max-width: 760px) {
+  .hudTopBarLayout {
+    align-items: center;
+    gap: 8px 6px;
+  }
+
+  .hudPrimaryRow {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .hudPrimaryRow > div {
+    max-width: 100%;
+  }
+
+  .hudStatusWrap {
+    order: 3;
+    flex: 1 0 100%;
+    max-width: 100%;
+  }
+
+  .hudStatePill {
+    height: 32px;
+    padding: 0 11px;
+    font-size: 11px;
+    max-width: 100%;
+    overflow: hidden;
+  }
+
+  .hudStatePillError {
+    padding-right: 5px;
+  }
+
+  .hudRetryBtn {
+    height: 24px;
+    padding: 0 9px;
+    font-size: 10.5px;
+    flex-shrink: 0;
+  }
+
+  .hudHintDesktopOnly {
+    display: none;
+  }
+}

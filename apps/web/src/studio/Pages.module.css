@@ -1490,3 +1490,31 @@
 }
 .switchPillOn .switchThumb { transform: translateX(2px); }
 .iconCircleBtn:active, .cardDangerBtn:active { transform: scale(.96); }
+
+.mediaCornerBadge {
+  position: absolute;
+  z-index: 2;
+  top: 8px;
+  left: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background-color: rgba(16, 19, 28, 0.72);
+  backdrop-filter: blur(10px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #F2F4FA;
+  font-family: var(--md-ref-typeface-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  pointer-events: none;
+}
+
+.mediaCornerDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background-color: #B6C4FF;
+}

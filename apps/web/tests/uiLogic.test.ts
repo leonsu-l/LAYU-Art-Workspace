@@ -9,6 +9,17 @@ import {
   type SelectOptionItem,
 } from '../src/components/ui/selectNavigation.ts'
 import {
+  formatImageDimensions,
+  hasDistinctThumbnail,
+  isAnimatedImageMime,
+  mimeTypeToExtension,
+  resolveAuthoritativeDimensions,
+  resolveOriginalImageSrc,
+  resolvePreviewImageSrc,
+  shouldClampSingleCanvas,
+} from '../src/utils/imageMedia.ts'
+import { getOutputSizeWarning } from '../src/utils/outputImageSize.ts'
+import {
   readStoredThemeMode,
   resolveTheme,
   saveThemeMode,
@@ -85,4 +96,62 @@ test('select menu placement flips upward near bottom edge and clamps within narr
   assert.equal(clampedNarrow.placement, 'bottom')
   assert.ok(clampedNarrow.left >= 12)
   assert.ok(clampedNarrow.left + clampedNarrow.minWidth <= 320 - 12)
+})
+
+test('thumbnail preview resolution, fallback, and animated GIF detection behave consistently', () => {
+  const withThumb = {
+    url: '/api/images/t1_i1.png',
+    thumbnailUrl: '/api/images/t1_i1.thumb.webp',
+    mimeType: 'image/png',
+  }
+  assert.equal(resolvePreviewImageSrc(withThumb), '/api/images/t1_i1.thumb.webp')
+  assert.equal(resolveOriginalImageSrc(withThumb), '/api/images/t1_i1.png')
+  assert.equal(hasDistinctThumbnail(withThumb.thumbnailUrl, withThumb.url), true)
+
+  const legacyOrGif = {
+    url: '/api/images/t2_i1.gif',
+    thumbnailUrl: null,
+    mimeType: 'image/gif',
+  }
+  assert.equal(resolvePreviewImageSrc(legacyOrGif), '/api/images/t2_i1.gif')
+  assert.equal(resolveOriginalImageSrc(legacyOrGif), '/api/images/t2_i1.gif')
+  assert.equal(hasDistinctThumbnail(legacyOrGif.thumbnailUrl, legacyOrGif.url), false)
+  assert.equal(isAnimatedImageMime(legacyOrGif.mimeType), true)
+  assert.equal(isAnimatedImageMime('image/png'), false)
+
+  assert.equal(hasDistinctThumbnail('/api/images/same.webp', '/api/images/same.webp'), false)
+  assert.equal(
+    resolveOriginalImageSrc({ base64Data: 'AAAA', mimeType: 'image/webp' }),
+    'data:image/webp;base64,AAAA',
+  )
+  assert.equal(mimeTypeToExtension('image/jpeg'), 'jpg')
+  assert.equal(mimeTypeToExtension('image/webp'), 'webp')
+  assert.equal(mimeTypeToExtension('image/gif'), 'gif')
+  assert.equal(mimeTypeToExtension('image/png'), 'png')
+})
+
+test('authoritative original dimensions override decoded thumbnail size for caption and OpenAI size warnings', () => {
+  // Backend reports original 1536x1024 while the displayed thumbnail decoded at 1280x853.
+  const dims = resolveAuthoritativeDimensions(1536, 1024, { w: 1280, h: 853 })
+  assert.deepEqual(dims, { w: 1536, h: 1024 })
+  assert.equal(formatImageDimensions(dims?.w, dims?.h), '1536 × 1024')
+  assert.equal(getOutputSizeWarning('1536x1024', '4:3', dims!.w, dims!.h), null)
+
+  // Real mismatch in backend original dimensions still warns accurately without downloading original.
+  const mismatched = resolveAuthoritativeDimensions(1024, 1024, { w: 1024, h: 1024 })
+  const warning = getOutputSizeWarning('1536x1024', '4:3', mismatched!.w, mismatched!.h)
+  assert.ok(warning && warning.includes('1536 × 1024') && warning.includes('1024 × 1024'))
+
+  // Legacy images with null metadata fall back to decoded natural dimensions.
+  const legacyDims = resolveAuthoritativeDimensions(null, null, { w: 1024, h: 1536 })
+  assert.deepEqual(legacyDims, { w: 1024, h: 1536 })
+  assert.equal(formatImageDimensions(null, null), null)
+
+  // Single-canvas clamp constrains square/portrait artworks (ratio <= 1.15) and leaves landscape wide.
+  assert.equal(shouldClampSingleCanvas(1024, 1024), true)
+  assert.equal(shouldClampSingleCanvas(1024, 1536), true)
+  assert.equal(shouldClampSingleCanvas(1536, 1024), false)
+  assert.equal(shouldClampSingleCanvas(null, null, '1:1'), true)
+  assert.equal(shouldClampSingleCanvas(null, null, '3:4'), true)
+  assert.equal(shouldClampSingleCanvas(null, null, '16:9'), false)
 })

@@ -6,7 +6,7 @@
 
 - **认证方式**：服务端持久化随机会话，通过 `HttpOnly`、`SameSite=Lax`、`Path=/`、有效期 30 天的 `STUDIO_SESSION` Cookie 传递；生产 HTTPS 环境需设置 `COOKIE_SECURE=true`。
 - **CSRF 防护**：采用 Spring Security Cookie CSRF。客户端启动时先调用 `GET /api/auth/session` 获取 JS 可读的 `XSRF-TOKEN` Cookie，之后所有非安全方法（`POST`、`PUT`、`PATCH`、`DELETE`）必须携带请求头 `X-XSRF-TOKEN`。
-- **同源与安全响应头**：所有 `/api/*` 响应固定带 `X-Content-Type-Options: nosniff`、`Cross-Origin-Resource-Policy: same-origin`、`Cache-Control: no-store`；携带 `Sec-Fetch-Site: cross-site` 的请求直接拒绝（`403`）。
+- **同源与安全响应头**：所有 `/api/*` 响应固定带 `X-Content-Type-Options: nosniff`、`Cross-Origin-Resource-Policy: same-origin`、`Cache-Control: private, no-store`；携带 `Sec-Fetch-Site: cross-site` 的请求直接拒绝（`403`）。
 - **请求体上限**：`POST /api/tasks` 上限 `44 MiB`；其余所有 `/api/*` 接口上限 `64 KiB`；超限返回 `413`。
 - **标识与时间格式**：用户、渠道、模板、任务、图片、桶与问题 ID 均为标准 UUID 字符串；除问题日志的 `firstSeen`/`lastSeen` 为 **Unix 毫秒时间戳** 外，其余时间均为 ISO-8601 UTC 字符串；配额日期为 `Asia/Shanghai` 的 `YYYY-MM-DD`。
 - **统一错误格式**：
@@ -123,17 +123,17 @@
 - **参考图 `referenceImages`**（每项 `{ name, mimeType, base64Data }`，严格魔数校验 PNG/JPEG/WebP）：
   - `openai-compatible`：最多 `16` 张，单张 ≤ `20 MiB`，总计 ≤ `32 MiB`（解码后）。
   - `gemini-compatible`：最多 `14` 张，单张与总计均 ≤ `12 MiB`（解码后）。
-- **任务响应中的图片有效期**：成功任务的 `task.result.images[]` 包含 `mimeType`、`url`、`retentionDays`（`number | null`）与 `expiresAt`（ISO UTC 或 `null`）。旧历史数据缺少这两字段时视为永久。
+- **任务响应中的图片元数据与有效期**：成功任务的 `task.result.images[]` 包含 `mimeType`、`url`、`id`、`bytes`、`thumbnailUrl`（`string | null`）、`width`（`number | null`，显示方向像素宽）、`height`（`number | null`，显示方向像素高）、`retentionDays`（`number | null`）与 `expiresAt`（ISO UTC 或 `null`）。旧历史数据缺少新增字段时按无缩略图、无预设宽高或永久处理。
 
 ### 5.2 图库与图片内容
 
 | 方法与路径 | 鉴权 | 请求体 | 成功响应 | 说明 |
 | --- | --- | --- | --- | --- |
-| `GET /api/gallery` | 需登录 | — | `{ "retentionDays": number \| null, "images": ServerGalleryImage[] }` | 顶层 `retentionDays` 为当前新图默认保存政策（`null` 表示永久）；每张图自带自身承诺的 `retentionDays` 与 `expiresAt` |
-| `GET /api/gallery/stats` | 需登录 | — | `{ "imageCount": number, "totalBytes": number }` | 当前用户有效图库统计（不含已删除或已过期图片） |
-| `DELETE /api/gallery/{id}` | 需登录 | — | `{ "deletedCount": number }` | 删除该图片所属的**整个任务组**及其全部图片 |
-| `POST /api/gallery/delete` | 需登录 | `{ "ids": string[] }`（最多 `1000` 项） | `{ "deletedCount": number }` | 批量按所属任务组删除图片 |
-| `GET /api/images/{filename}` | 需登录 | — | 图片二进制流（`CSP: default-src 'none'; sandbox`） | 仅图片所有者可读；已过期、不存在或无权访问统一返回 **`404`**，不暴露物理存储来源 |
+| `GET /api/gallery` | 需登录 | — | `{ "retentionDays": number \| null, "images": ServerGalleryImage[] }` | 顶层 `retentionDays` 为当前新图默认保存政策（`null` 表示永久）；每张图包含原图 `url`、`bytes`、缩略图 `thumbnailUrl`（`string \| null`）、原图显示方向 `width`/`height`（`number \| null`）及自身承诺的 `retentionDays` 与 `expiresAt` |
+| `GET /api/gallery/stats` | 需登录 | — | `{ "imageCount": number, "totalBytes": number }` | 当前用户有效图库统计（不含已删除或已过期图片；`totalBytes` 仅统计原图字节数） |
+| `DELETE /api/gallery/{id}` | 需登录 | — | `{ "deletedCount": number }` | 删除该图片所属的**整个任务组**及其全部原图与缩略图 |
+| `POST /api/gallery/delete` | 需登录 | `{ "ids": string[] }`（最多 `1000` 项） | `{ "deletedCount": number }` | 批量按所属任务组删除原图与缩略图 |
+| `GET /api/images/{filename}` | 需登录 | — | 图片二进制流（`CSP: default-src 'none'; sandbox`、`Cache-Control: private, no-store`） | 同时支持原图 `{taskId}_{imageId}.{ext}` 与 WebP 缩略图 `{taskId}_{imageId}.thumb.webp`（`Content-Type: image/webp`）；仅图片所有者可读，已过期、不存在或无权访问统一返回 **`404`**，不暴露物理存储来源 |
 
 > 普通用户侧所有任务与图库接口均不暴露物理存储位置（本地或 R2）或回退事件，其中 `provider` 始终表示生成协议。
 
@@ -202,7 +202,7 @@
 }
 ```
 
-- `application`：本应用在该桶中仍有效的图库图统计（不含回退本地、已过期或待删对象）。
+- `application`：本应用在该桶中仍有效的图库作品统计（不含回退本地、已过期或待删对象）；`imageCount` 按原图作品张数计数，`totalBytes` 计入原图与缩略图字节总和。
 - `cloudflare`：最近 31 天内来自 Cloudflare GraphQL Analytics API 的最新整桶样本。`status` 取值为 `available`、`not_configured`、`forbidden`、`no_data`、`unavailable`；后四种状态下官方数值与 `sampledAt` 均为 `null`，不影响 `application` 返回。
 
 ### 7.4 运行问题日志（`/api/admin/issues`）
@@ -210,9 +210,9 @@
 | 方法与路径 | 参数 | 成功响应 | 说明 |
 | --- | --- | --- | --- |
 | `GET /api/admin/issues/summary` | — | `{ "openCount": number }` | 当前 30 天内 `open` 状态问题条数（非累计发生次数） |
-| `GET /api/admin/issues` | `page`（默认 `0`，`0..10000`）、`size`（默认 `20`，`1..100`）、`status`（可选：`open` / `resolved`） | `{ issues, page, size, total }` | 按 `lastSeen` 倒序分页返回 |
+| `GET /api/admin/issues` | `page`（默认 `0`，`0..10000`）、`size`（默认 `20`，`1..100`）、`status`（可选：`open` / `resolved`） | `{ issues, page, size, total }` | 按 `lastSeen` 倒序分页返回（问题类型筛选在前端按页过滤） |
 | `POST /api/admin/issues/{id}/resolve` | — | `{ "ok": true }` | 将问题标记为已处理（不触发重试或清理）；不存在或已过期返回 `404` |
 
 - `AdminIssue` 字段：`id`, `kind`, `taskId`, `ownerId`, `channelId`, `bucketId`, `errorCode`, `status`, `occurrences`, `firstSeen`, `lastSeen`, `impact`, `advice`（其中 `firstSeen` 与 `lastSeen` 为 Unix 毫秒数，不含提示词、图片、上游原文或密钥）。
-- `kind` 枚举：`GENERATION_FAILED`、`R2_FALLBACK`、`IMAGE_WRITE_FAILED`、`IMAGE_READ_FAILED`、`IMAGE_DELETE_FAILED`。
+- `kind` 枚举：`GENERATION_FAILED`、`R2_FALLBACK`、`IMAGE_WRITE_FAILED`、`IMAGE_READ_FAILED`、`IMAGE_DELETE_FAILED`、`THUMBNAIL_FAILED`。
 - 同一指纹问题重复发生时累加 `occurrences`、更新 `lastSeen` 并自动重新置为 `open`；按最近发生时间保留 30 天，独立于任务删除。

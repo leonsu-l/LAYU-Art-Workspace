@@ -27,6 +27,7 @@
 | `POSTGRES_PORT` | 否 | `5432` | 宿主机回环数据库端口 |
 | `ENCRYPTION_KEY` | 否 | 空 | 32 字节 Base64 主密钥；留空时自动在 `studio_data/master.key` 生成持久化密钥 |
 | `PROVIDER_TIMEOUT_SECONDS` | 否 | `600` | 上游生图总超时（`1–600` 秒） |
+| `STUDIO_CWEBP_PATH` | 否 | `cwebp` | WebP 缩略图编码器路径；API 生产镜像已内置 `libwebp-tools`（`/usr/bin/cwebp`） |
 | `JAVA_TOOL_OPTIONS` | 否 | `-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError` | JVM 内存与 OOM 策略 |
 
 ### 1.3 启动与首次初始化
@@ -106,8 +107,8 @@ Remove-Item Env:ADMIN_PASSWORD
 - **本地存储**：默认保存在 `<DATA_DIR>/images`（Compose 中为 `/app/data/images`），永久保留。即使启用了 R2，**仍必须保留可写的本地卷空间**，用于回退写入与完成收据恢复。
 - **接入私有 R2 桶**：
   1. 在 Cloudflare 提前创建好私有 R2 桶（**不要开启公开访问或公开自定义域名**），创建仅限该桶对象读/写/删权限的 S3 凭据。
-  2. 在 `/admin` →「存储管理」中登记桶信息与凭据，应用对象统一写入 `layu/images/` 前缀。新建配置不会自动启用，需显式保存存储策略切换为写入目标。
-  3. 如需在后台对比 Cloudflare 官方整桶统计，另行配置仅具备 `Account → Account Analytics → Read` 权限的 API Token；不配置不影响图片存取。
+  2. 在 `/admin` →「存储管理」中登记桶信息与凭据，应用原图与 `.thumb.webp` 缩略图统一写入 `layu/images/` 前缀（与原图同桶存储、同步清理）。新建配置不会自动启用，需显式保存存储策略切换为写入目标。
+  3. 如需在后台对比 Cloudflare 官方整桶统计，另行配置仅具备 `Account → Account Analytics → Read` 权限的 API Token；不配置不影响图片存取。后台「本应用用量」中的 `totalBytes` 计入原图与缩略图，`imageCount` 按原图作品张数计数。
 - **保留期与清理注意**：
   - 保留天数（`1–3650` 天）仅作用于之后保存的新图；切换桶或修改保留期不迁移旧图、不改写历史图到期日。
   - **不要在 Cloudflare 侧设置短于应用保留期的桶生命周期规则，也不要启用禁止到期删除的对象锁（Object Lock）**。

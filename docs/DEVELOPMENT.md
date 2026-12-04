@@ -10,6 +10,7 @@
 | Maven | 3.9+ | 后端构建与测试 |
 | Node.js | 22.18+ | 前端构建、测试与 Monorepo 脚本入口 |
 | PostgreSQL | 17 | 本地运行后端所需数据库（可用 Docker Compose 单独启动 `db`） |
+| `libwebp`（`cwebp`） | 可选（推荐） | 本地运行后端自动生成 WebP 缩略图；可通过 `STUDIO_CWEBP_PATH` 指定可执行文件路径，缺失时自动降级保留原图并记录 `THUMBNAIL_FAILED` 告警 |
 
 仓库使用 npm workspaces（根 [package.json](../package.json) 与 [package-lock.json](../package-lock.json)）管理三个工作区：
 

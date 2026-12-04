@@ -1,59 +1,86 @@
 import { useEffect, useState } from 'react'
+import type { AdminIssuesPage, AdminIssueStatus } from '@nanobanana/shared/types/studio'
 import { Icon } from '../components/Icon'
+import { backendErrorMessage, backendRequest, BackendRequestError } from '../services/backendClient'
 import { SegmentedRail, StudioSelect } from '../studio/Controls'
 import { LabIcon } from '../studio/LabIcon'
 import { RippleButton } from '../studio/Ripple'
 import { SkeletonBlock, SkeletonTextStack } from '../studio/Skeleton'
-import { backendErrorMessage, backendRequest, BackendRequestError } from '../services/backendClient'
-import type { AdminIssueKind, AdminIssuesPage, AdminIssueStatus } from '@nanobanana/shared/types/studio'
 import { useNotify } from '../studio/useNotify'
+import {
+  ADMIN_ISSUE_KIND_FILTER_OPTIONS,
+  ADMIN_ISSUE_KIND_META,
+  filterAdminIssuesByKind,
+  type AdminIssueKindFilter,
+} from '../utils/adminIssues'
 import { formatLocalDateTime, formatRelativeAge } from '../utils/retentionFormat'
 import pageStyles from '../studio/Pages.module.css'
 import styles from '../studio/AdminModules.module.css'
-
-const ISSUE_KIND_META: Record<
-  AdminIssueKind,
-  { label: string; badgeTone: 'fallback' | 'delete' | 'critical' }
-> = {
-  GENERATION_FAILED: { label: '生图失败', badgeTone: 'critical' },
-  R2_FALLBACK: { label: 'R2 故障转存本地', badgeTone: 'fallback' },
-  IMAGE_WRITE_FAILED: { label: '图片保存失败', badgeTone: 'critical' },
-  IMAGE_READ_FAILED: { label: '图片读取失败', badgeTone: 'critical' },
-  IMAGE_DELETE_FAILED: { label: '清理未完成', badgeTone: 'delete' },
-}
 
 function shortUuid(id: string): string {
   return id.length > 14 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id
 }
 
-
-export function AdminIssuesPanel({ openCount, reloadIssueSummary }: { openCount?: number; reloadIssueSummary: () => void }) {
+export function AdminIssuesPanel({
+  openCount,
+  reloadIssueSummary,
+}: {
+  openCount?: number
+  reloadIssueSummary: () => void
+}) {
   const onNotify = useNotify()
   const [statusFilter, setStatusFilter] = useState<'all' | AdminIssueStatus>('open')
+  const [kindFilter, setKindFilter] = useState<AdminIssueKindFilter>('all')
   const [pageSize, setPageSize] = useState<'10' | '20' | '50'>('20')
   const [page, setPage] = useState(0)
   const [revision, setRevision] = useState(0)
   const [resolving, setResolving] = useState<string | null>(null)
-  const [result, setResult] = useState<{ query: string; revision: number; data?: AdminIssuesPage; error?: string; now: number }>()
-  const query = '/admin/issues?page=' + page + '&size=' + pageSize + (statusFilter === 'all' ? '' : '&status=' + statusFilter)
+  const [result, setResult] = useState<{
+    query: string
+    revision: number
+    data?: AdminIssuesPage
+    error?: string
+    now: number
+  }>()
+
+  const query =
+    '/admin/issues?page=' +
+    page +
+    '&size=' +
+    pageSize +
+    (statusFilter === 'all' ? '' : '&status=' + statusFilter)
+
   useEffect(() => {
     const controller = new AbortController()
-    backendRequest<AdminIssuesPage>(query, { signal: controller.signal }).then(data => {
-      if (controller.signal.aborted) return
-      if (!data.issues.length && page > 0) setPage(Math.min(page - 1, Math.max(0, Math.ceil(data.total / data.size) - 1)))
-      else setResult({ query, revision, data, now: Date.now() })
-    }).catch(e => { if (!controller.signal.aborted) setResult({ query, revision, error: backendErrorMessage(e), now: Date.now() }) })
+    backendRequest<AdminIssuesPage>(query, { signal: controller.signal })
+      .then((data) => {
+        if (controller.signal.aborted) return
+        if (!data.issues.length && page > 0) {
+          setPage(Math.min(page - 1, Math.max(0, Math.ceil(data.total / data.size) - 1)))
+        } else {
+          setResult({ query, revision, data, now: Date.now() })
+        }
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) {
+          setResult({ query, revision, error: backendErrorMessage(e), now: Date.now() })
+        }
+      })
     return () => controller.abort()
   }, [query, revision, page])
+
   const showSkeleton = result?.query !== query || result.revision !== revision
-  const pagedIssues = result?.data?.issues ?? []
+  const rawIssues = result?.data?.issues ?? []
+  const pagedIssues = filterAdminIssuesByKind(rawIssues, kindFilter)
   const total = result?.data?.total ?? 0
   const totalPages = Math.max(1, Math.ceil(total / Number(pageSize)))
   const nowMs = result?.now
+
   function refresh() {
-    setRevision(v => v + 1)
+    setRevision((v) => v + 1)
     reloadIssueSummary()
   }
+
   async function onResolveIssue(id: string) {
     setResolving(id)
     try {
@@ -65,15 +92,21 @@ export function AdminIssuesPanel({ openCount, reloadIssueSummary }: { openCount?
         return
       }
       onNotify({ tone: 'warning', message: '该问题记录已过期或不存在，已刷新列表' })
-    } finally { setResolving(null) }
+    } finally {
+      setResolving(null)
+    }
     refresh()
   }
+
   async function copyContextId(label: string, value: string) {
     try {
       await navigator.clipboard.writeText(value)
       onNotify({ message: '已复制' + label })
-    } catch { onNotify({ tone: 'warning', message: '复制失败，请手动复制：' + value }) }
+    } catch {
+      onNotify({ tone: 'warning', message: '复制失败，请手动复制：' + value })
+    }
   }
+
   return (
     <div className={styles.moduleStack}>
       <section className={styles.issuesToolbar} aria-label="问题筛选">
@@ -88,8 +121,8 @@ export function AdminIssuesPanel({ openCount, reloadIssueSummary }: { openCount?
             value={statusFilter}
             options={[
               { value: 'open', label: `待处理 (${openCount ?? '—'})` },
-              { value: 'resolved', label: `已处理` },
-              { value: 'all', label: `全部` },
+              { value: 'resolved', label: '已处理' },
+              { value: 'all', label: '全部' },
             ]}
             onChange={(next) => {
               setStatusFilter(next)
@@ -99,6 +132,17 @@ export function AdminIssuesPanel({ openCount, reloadIssueSummary }: { openCount?
         </div>
 
         <div className={styles.issuesRightControls}>
+          <div style={{ minWidth: 204 }}>
+            <StudioSelect<AdminIssueKindFilter>
+              label="问题类型"
+              value={kindFilter}
+              options={[...ADMIN_ISSUE_KIND_FILTER_OPTIONS]}
+              onChange={(next) => {
+                setKindFilter(next)
+              }}
+            />
+          </div>
+
           <div style={{ minWidth: 146 }}>
             <StudioSelect<'10' | '20' | '50'>
               label="每页条数"
@@ -150,22 +194,50 @@ export function AdminIssuesPanel({ openCount, reloadIssueSummary }: { openCount?
             </article>
           ))}
         </div>
-      ) : result?.error ? <p className={styles.inlineErrorBanner} role="alert">{result.error}</p> : pagedIssues.length === 0 ? (
+      ) : result?.error ? (
+        <p className={styles.inlineErrorBanner} role="alert">
+          {result.error}
+        </p>
+      ) : pagedIssues.length === 0 ? (
         <div className={pageStyles.galleryEmptyCard}>
-          <h2>{statusFilter === 'open' ? '没有待处理的问题' : '没有符合条件的问题记录'}</h2>
-          <p>近 30 天内的异常记录会汇总在这里。</p>
+          <h2>
+            {kindFilter !== 'all' && rawIssues.length > 0
+              ? `当前页没有「${ADMIN_ISSUE_KIND_META[kindFilter].label}」记录`
+              : statusFilter === 'open'
+                ? '没有待处理的问题'
+                : '没有符合条件的问题记录'}
+          </h2>
+          <p>
+            {kindFilter !== 'all' && rawIssues.length > 0
+              ? '当前类型筛选作用于本页已拉取的记录；可翻页查看或切换回全部类型。'
+              : '近 30 天内的异常记录会汇总在这里。'}
+          </p>
+          {kindFilter !== 'all' ? (
+            <RippleButton
+              type="button"
+              className={pageStyles.tonalBtn}
+              onClick={() => setKindFilter('all')}
+            >
+              查看全部类型
+            </RippleButton>
+          ) : null}
         </div>
       ) : (
         <div className={styles.issueList}>
           {pagedIssues.map((issue) => {
-            const meta = ISSUE_KIND_META[issue.kind] ?? { label: issue.kind, badgeTone: 'critical' }
+            const meta = ADMIN_ISSUE_KIND_META[issue.kind] ?? {
+              label: issue.kind,
+              badgeTone: 'critical' as const,
+            }
             const isOpen = issue.status === 'open'
             const kindBadgeClass =
               meta.badgeTone === 'critical'
                 ? styles.issueKindCritical
-                : meta.badgeTone === 'delete'
-                  ? styles.issueKindDelete
-                  : styles.issueKindFallback
+                : meta.badgeTone === 'thumbnail'
+                  ? styles.issueKindThumbnail
+                  : meta.badgeTone === 'delete'
+                    ? styles.issueKindDelete
+                    : styles.issueKindFallback
 
             return (
               <article
@@ -178,13 +250,11 @@ export function AdminIssuesPanel({ openCount, reloadIssueSummary }: { openCount?
                       className={`${styles.issueKindBadge} ${kindBadgeClass}`}
                       title={issue.kind}
                     >
-                      <Icon name="alert-circle" size={13} />
+                      <Icon name={issue.kind === 'THUMBNAIL_FAILED' ? 'image' : 'alert-circle'} size={13} />
                       <span>{meta.label}</span>
                     </span>
                     <span className={styles.issueCodeChip}>{issue.errorCode}</span>
-                    <span className={styles.occurrencePill}>
-                      发生 {issue.occurrences} 次
-                    </span>
+                    <span className={styles.occurrencePill}>发生 {issue.occurrences} 次</span>
                   </div>
 
                   <span className={isOpen ? pageStyles.statusOff : pageStyles.statusOn}>
@@ -195,8 +265,15 @@ export function AdminIssuesPanel({ openCount, reloadIssueSummary }: { openCount?
                 {issue.kind === 'R2_FALLBACK' ? (
                   <div className={`${styles.scopeNotice} ${styles.scopeNoticeHighlight}`}>
                     <LabIcon name="check-circle" size={15} />
+                    <span>已改存本地，用户可正常看图，不会重复扣费或重新生图。</span>
+                  </div>
+                ) : null}
+
+                {issue.kind === 'THUMBNAIL_FAILED' ? (
+                  <div className={styles.thumbnailSafeNotice}>
+                    <LabIcon name="check-circle" size={15} />
                     <span>
-                      已改存本地，用户可正常看图，不会重复扣费或重新生图。
+                      原图已安全保留，不影响用户查看与下载；图库与画布会自动回退显示原图，请排查 cwebp 编码工具或存储权限。
                     </span>
                   </div>
                 ) : null}
@@ -212,7 +289,7 @@ export function AdminIssuesPanel({ openCount, reloadIssueSummary }: { openCount?
                   </div>
                 </div>
 
-                {(issue.taskId || issue.ownerId || issue.channelId || issue.bucketId) ? (
+                {issue.taskId || issue.ownerId || issue.channelId || issue.bucketId ? (
                   <div className={styles.issueContextRow}>
                     {issue.taskId ? (
                       <RippleButton
@@ -255,9 +332,7 @@ export function AdminIssuesPanel({ openCount, reloadIssueSummary }: { openCount?
                         title={issue.bucketId}
                       >
                         <LabIcon name="cloud" size={11} />
-                        <span>
-                          桶 {shortUuid(issue.bucketId)}
-                        </span>
+                        <span>桶 {shortUuid(issue.bucketId)}</span>
                       </RippleButton>
                     ) : null}
                   </div>
@@ -268,20 +343,22 @@ export function AdminIssuesPanel({ openCount, reloadIssueSummary }: { openCount?
                     <span>
                       最近：{formatLocalDateTime(issue.lastSeen, true)}（{formatRelativeAge(issue.lastSeen, nowMs)}）
                     </span>
-                    <span>首次：{formatLocalDateTime(issue.firstSeen, true)}（{formatRelativeAge(issue.firstSeen, nowMs)}）</span>
+                    <span>
+                      首次：{formatLocalDateTime(issue.firstSeen, true)}（{formatRelativeAge(issue.firstSeen, nowMs)}）
+                    </span>
                   </div>
 
                   <div className={styles.issueActions}>
                     {isOpen && (
-                        <RippleButton
-                          type="button"
-                          className={pageStyles.primaryBtn}
-                          disabled={Boolean(resolving)}
-                          onClick={() => onResolveIssue(issue.id)}
-                        >
-                          <Icon name="check" size={15} />
-                          <span>标记已处理</span>
-                        </RippleButton>
+                      <RippleButton
+                        type="button"
+                        className={pageStyles.primaryBtn}
+                        disabled={Boolean(resolving)}
+                        onClick={() => onResolveIssue(issue.id)}
+                      >
+                        <Icon name="check" size={15} />
+                        <span>标记已处理</span>
+                      </RippleButton>
                     )}
                   </div>
                 </div>
@@ -293,7 +370,9 @@ export function AdminIssuesPanel({ openCount, reloadIssueSummary }: { openCount?
 
       <div className={styles.paginationBar}>
         <span className={pageStyles.monoMeta}>
-          第 {page + 1} / {totalPages} 页 · 共 {total} 条 · 记录保留 30 天，标记已处理不会重绘或删文件
+          {kindFilter === 'all'
+            ? `第 ${page + 1} / ${totalPages} 页 · 共 ${total} 条 · 记录保留 30 天，标记已处理不会重绘或删文件`
+            : `第 ${page + 1} / ${totalPages} 页 · 本页筛选 ${pagedIssues.length} / ${rawIssues.length} 条（总计 ${total} 条） · 记录保留 30 天，标记已处理不会重绘或删文件`}
         </span>
         <div className={styles.paginationControls}>
           <RippleButton

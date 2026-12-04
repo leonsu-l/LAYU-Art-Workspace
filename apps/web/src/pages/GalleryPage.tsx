@@ -100,6 +100,7 @@ export function GalleryPage() {
   }
   const items = gallery?.images.filter(item => !brokenKeys.has(item.key)) ?? []
   return <main id="main"><GalleryView items={items} onImageError={onImageError}
+    onRetrySuccess={() => notify({ tone: 'success', message: '原图重试加载成功。' })}
     retention={gallery ? { policyLabel: formatRetentionPolicyText(gallery.retentionDays), describe: item => getImageRetentionSummary(item.retentionDays, item.expiresAt) } : undefined}
     notice={brokenKeys.size > 0 && <div role="status" className={styles.galleryNoticeBanner}><div className={styles.galleryNoticeText}><Icon name="alert-circle" size={16} /><span>{brokenMessage}</span></div><RippleButton type="button" className={styles.tonalBtn} onClick={() => void refresh(true)}>刷新列表</RippleButton></div>}
     selectedKeys={selected} onSelection={setSelected}

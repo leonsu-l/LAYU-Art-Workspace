@@ -1239,3 +1239,189 @@
 .advancedToggle svg { transition: transform 220ms var(--md-sys-motion-easing-expressive-spring); }
 .advancedPanel { animation: advanced-enter 180ms var(--md-sys-motion-easing-emphasized-decelerate); }
 @keyframes advanced-enter { from { opacity: 0; transform: translateY(-4px); } }
+
+/* ---- Phase 1 · Canvas Thumbnail Preview, Zoom Hint & Filmstrip GIF Tag -- */
+.canvasSingleClamp {
+  max-width: 380px;
+  margin: 0 auto;
+}
+
+.canvasFigureBtn {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: zoom-in;
+  text-align: left;
+  overflow: hidden;
+}
+
+.canvasFigureBtn:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: -2px;
+}
+
+.canvasFigureHidden {
+  opacity: 0;
+}
+
+.canvasZoomHint {
+  position: absolute;
+  z-index: 2;
+  inset: auto 10px 10px auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background-color: color-mix(in srgb, var(--md-sys-color-inverse-surface) 78%, transparent);
+  backdrop-filter: blur(12px) saturate(140%);
+  color: var(--md-sys-color-inverse-on-surface);
+  font-size: 11.5px;
+  font-weight: 500;
+  opacity: 0;
+  transform: translateY(4px);
+  transition:
+    opacity 160ms var(--md-sys-motion-easing-standard),
+    transform 180ms var(--md-sys-motion-easing-standard);
+  pointer-events: none;
+}
+
+.canvasFigureBtn:hover .canvasZoomHint,
+.canvasFigureBtn:focus-visible .canvasZoomHint {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.canvasCaptionRich {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  font-family: var(--md-ref-typeface-mono);
+  font-size: 11px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.canvasCaptionLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.canvasCaptionRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.canvasFrameHint {
+  font-family: var(--md-ref-typeface-plain);
+  font-size: 11px;
+  color: var(--md-sys-color-on-surface-variant);
+  opacity: 0.78;
+}
+
+.canvasFrameDownloadBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background-color: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background-color 140ms var(--md-sys-motion-easing-standard),
+    color 140ms var(--md-sys-motion-easing-standard);
+}
+
+.canvasFrameDownloadBtn:hover {
+  background-color: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.sizeWarningBanner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 10px 13px;
+  border-radius: var(--md-sys-shape-corner-medium);
+  background-color: var(--md-sys-color-tertiary-container);
+  color: var(--md-sys-color-on-tertiary-container);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.sizeWarningBanner svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.mediaCornerBadge {
+  position: absolute;
+  z-index: 2;
+  top: 8px;
+  left: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background-color: rgba(16, 19, 28, 0.72);
+  backdrop-filter: blur(10px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #F2F4FA;
+  font-family: var(--md-ref-typeface-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  pointer-events: none;
+}
+
+.mediaCornerDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background-color: #B6C4FF;
+}
+
+.filmThumbRelative {
+  position: relative;
+}
+
+.filmThumbGifTag {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  z-index: 2;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background-color: rgba(16, 19, 28, 0.82);
+  color: #DCE2FF;
+  font-family: var(--md-ref-typeface-mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+}
+
+@media (max-width: 640px) {
+  .canvasZoomHint {
+    opacity: 0.92;
+    transform: none;
+    padding: 4px 9px;
+    font-size: 10.5px;
+  }
+}

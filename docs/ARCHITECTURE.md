@@ -9,9 +9,9 @@ LAYU Art Workspace 是面向个人与小型团队的多用户 AI 图像生成工
 | 前端 | React 19、React Router 7、TypeScript 6、Vite 8 | CSS Modules + 集中式设计令牌（`apps/web/src/studio/tokens.css`）；同时内置独立原型入口 `design-lab.html` |
 | 共享契约 | `@nanobanana/shared`（`apps/api/contracts`） | 供前端使用的 TypeScript 类型、参数默认值、校验与请求预览工具 |
 | 后端 | Java 21、Spring Boot 3.5（Web / Security / JDBC）、Flyway | 虚拟线程执行任务，数据库持久化队列、额度与审计索引，AWS SDK v2 访问私有 R2 |
-| 数据库 | PostgreSQL 17（测试使用 H2 PostgreSQL 兼容模式） | Flyway 迁移管理（`V1`–`V6`） |
+| 数据库 | PostgreSQL 17（测试使用 H2 PostgreSQL 兼容模式） | Flyway 迁移管理（`V1`–`V7`） |
 | 静态与入口代理 | Caddy 2（容器内）+ 宿主机 Nginx（公网 HTTPS） | 容器内同源托管前端静态资源并将 `/api/*` 反代至 `api:3001` |
-| 图片存储 | 本地持久卷（默认）+ 可选私有 Cloudflare R2 | 支持按策略切换新图写入目标，R2 写入失败时自动回退本地并记录问题日志 |
+| 图片存储与缩略图 | 本地持久卷（默认）+ 可选私有 Cloudflare R2 + `cwebp`（`libwebp-tools`） | 按策略切换新图写入目标，R2 写入失败回退本地；静态图自动生成同位置 WebP 缩略图（长边 ≤ 1280px、质量 82），失败降级保留原图并记录问题日志 |
 
 ## 2. 整体请求链路
 
@@ -41,7 +41,7 @@ apps/
     src/main/java/studio/api/     后端核心业务代码
     src/main/resources/
       application.yml             Spring Boot 基础配置
-      db/migration/               Flyway SQL 迁移（V1–V6）
+      db/migration/               Flyway SQL 迁移（V1–V7）
     src/test/java/studio/api/     后端自动化测试
   web/
     src/
@@ -49,9 +49,10 @@ apps/
       App.tsx                     创作工作台（/）
       pages/                      图库、渠道、账号、管理台及存储/问题子面板
       components/                 页头导航、主题、配置/提示词/结果/任务胶卷组件
-      studio/                     设计令牌与共享 UI 控件（Controls、GalleryView、Snackbar 等）
+      studio/                     设计令牌与共享 UI 控件（Controls、GalleryView、ProgressiveLightbox、Snackbar 等）
       hooks/                      会话上下文、持久化配置、任务轮询与资源加载
       services/                   同源 API 客户端、会话隔离缓存、图库与提交恢复服务
+      utils/                      参考图、有效期、媒体/缩略图回退（imageMedia）、问题日志映射（adminIssues）等工具
       design-lab/                 Design Lab 原型应用
 deploy/Caddyfile                  生产 Web 容器 Caddy 配置
 design-lab/                       Design Lab 设计决策与状态文档
@@ -67,7 +68,7 @@ compose.yaml                      PostgreSQL + API + Caddy 编排文件
 | `quota` | `QuotaController`, `QuotaService` | 北京时间日额度预占/退款、全站与单人并发/排队配置、管理端用量统计 |
 | `task` | `TaskController`, `TaskStore`, `RequestParser`, `GenerationRequest` | 请求校验、幂等受理、数据库持久队列调度、虚拟线程执行、完成收据恢复、图库与任务成组删除及到期清理 |
 | `provider` | `ProviderService`, `ProviderUrls`, `ImageProvider` | OpenAI Compatible 与 Gemini Compatible 生图/改图协议适配（不跟随重定向） |
-| `storage` | `StorageAdminController`, `StorageSettings`, `GalleryFiles`, `ImageStorage`, `R2Client` | 本地与私有 R2 路由、原子落盘、R2 失败回退本地、待删队列、私有桶凭据管理与双口径用量查询 |
+| `storage` | `StorageAdminController`, `StorageSettings`, `GalleryFiles`, `ImageStorage`, `R2Client`, `ImageFilename`, `ImageHeader`, `ThumbnailEncoder` | 本地与私有 R2 路由、原子落盘、原图头/EXIF 尺寸解析、`cwebp` WebP 缩略图编码、R2 失败回退本地、待删队列、私有桶凭据管理与双口径用量查询 |
 | `ops` | `OpsIssuesController`, `OpsIssues` | 独立事务的问题日志聚合、去重计数、30 天留存与管理员处理状态 |
 | `common` | `HttpLimits`, `ApiErrors`, `SecretBox`, `DatabaseTransactions`, `HttpBytes`, `Json` | 安全响应头、请求体大小限制、跨站拦截、统一 JSON 错误映射、主密钥加载与数据库事务串行锁 |
 
@@ -84,13 +85,13 @@ compose.yaml                      PostgreSQL + API + Caddy 编排文件
 
 > 开发环境另提供独立原型入口 `/design-lab.html`（由 `apps/web/src/design-lab/` 驱动），使用本地模拟数据，不依赖后端。
 
-## 4. 数据库模型（Flyway `V1`–`V6`）
+## 4. 数据库模型（Flyway `V1`–`V7`）
 
 | 迁移版本 | 表名 | 职责说明 |
 | --- | --- | --- |
 | `V1` | `runtime_lock` | 单行锁表（`id=1`）用于关键状态迁移事务串行化，并存储 `key_probe` 校验主加密密钥一致性 |
 | `V1`、`V2`、`V3`、`V5` | `tasks` | 持久化任务主表：归属、状态、请求指纹哈希、展示 JSON、加密执行快照、稳定排队序号 `sequence_no`、额度归属日与预占标记、到期时间 `expires_at`、写入桶标记 `write_bucket_id` |
-| `V1`、`V5` | `images` | 图库图片索引：关联 `task_id`、`owner_id`、同源 `url`、字节数、元数据 JSON 与实际所在 `bucket_id`（`NULL` 为本地） |
+| `V1`、`V5`、`V7` | `images` | 图库图片索引：关联 `task_id`、`owner_id`、原图同源 `url`、字节数、显示宽高 `width`/`height`、缩略图 `thumbnail_url`/`thumbnail_bytes`、元数据 JSON 与共同物理位置 `bucket_id`（`NULL` 为本地） |
 | `V1` | `deleted_tasks` | 已删除/已过期任务坟墓表，用于区分本人查询 410 与他人查询 404，防止旧 UUID 重复扣费重放 |
 | `V1`、`V5` | `file_deletions` | 物理文件待删队列（支持本地与 R2 桶、分阶段 `staged` 与不确定写入的延迟复查 `verify_after`） |
 | `V2` | `app_users` | 用户表：用户名、PBKDF2 密码哈希、角色（`USER`/`ADMIN`）、启用态、强制改密标记、个人日额度覆盖、来源邀请码 |
@@ -120,7 +121,7 @@ compose.yaml                      PostgreSQL + API + Caddy 编排文件
 
 ### 5.2 关键持久化与恢复机制
 
-- **收据恢复（`<DATA_DIR>/completed/`）**：图片写入存储成功后先写完成收据再提交数据库；若进程在落库前崩溃，重启时依据收据补提交而不重复调用上游供应商。
+- **收据恢复（`<DATA_DIR>/completed/`）**：原图写入存储成功后立即先落原图完成收据，再尝试生成/写入缩略图并原子增补收据，最后提交数据库；若进程在缩略图阶段或落库前崩溃，重启时仍依据收据补提交而不重复调用上游供应商。缩略图编码或写入失败仅降级为回退原图并随回执记录 `THUMBNAIL_FAILED` 补报，绝不导致已付费任务失败。
 - **无收据运行中任务**：重启时统一置为 `failed` 并退还提交日站内共享额度，绝不自动重发可能已产生费用的上游请求。
 - **R2 写入回退与延迟复查**：写入私有 R2 失败时自动回退至本地卷保存并记录 `R2_FALLBACK` 问题；对结果不确定的 R2 写入，会在删除队列登记二次复查时间，防止孤儿对象残留。
 - **问题日志独立事务**：`OpsIssues` 使用 `REQUIRES_NEW` 独立事务和独立锁 `admin_issues_lock`，避免阻塞主业务事务或因日志写入失败影响任务主流程。

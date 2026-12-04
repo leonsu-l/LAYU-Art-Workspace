@@ -7,7 +7,23 @@ type GalleryResponse = { images: ServerGalleryImage[]; retentionDays: number | n
 export function parseGalleryResponse(response: GalleryResponse): GallerySnapshot {
   if (!Array.isArray(response.images)) throw new Error('图库响应格式错误。')
   return {
-    images: response.images.map(image => ({ ...image, source: 'server', key: 'server:' + image.id })),
+    images: response.images.map((image) => ({
+      id: image.id,
+      createdAt: image.createdAt,
+      provider: image.provider,
+      model: image.model,
+      prompt: image.prompt,
+      mimeType: image.mimeType,
+      bytes: image.bytes,
+      url: image.url,
+      thumbnailUrl: image.thumbnailUrl ?? null,
+      width: image.width ?? null,
+      height: image.height ?? null,
+      retentionDays: image.retentionDays ?? null,
+      expiresAt: image.expiresAt ?? null,
+      source: 'server' as const,
+      key: 'server:' + image.id,
+    })),
     retentionDays: response.retentionDays, hasRetentionPolicy: true, browserError: null, serverError: null,
   }
 }
