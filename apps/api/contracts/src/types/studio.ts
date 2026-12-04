@@ -49,6 +49,7 @@ export interface BucketUsage {
 
 export type AdminIssueKind =
   | 'GENERATION_FAILED'
+  | 'THUMBNAIL_FAILED'
   | 'R2_FALLBACK'
   | 'IMAGE_WRITE_FAILED'
   | 'IMAGE_READ_FAILED'

@@ -244,6 +244,8 @@ public class TaskStore {
     private int deleteGroup(String id, String owner, String channelId) {
         db.update("INSERT INTO file_deletions(url,bucket_id,task_id,owner_id,channel_id) " +
                 "SELECT url,bucket_id,task_id,owner_id,? FROM images WHERE task_id=?", channelId, id);
+        db.update("INSERT INTO file_deletions(url,bucket_id,task_id,owner_id,channel_id) " +
+                "SELECT thumbnail_url,bucket_id,task_id,owner_id,? FROM images WHERE task_id=? AND thumbnail_url IS NOT NULL", channelId, id);
         int count = db.update("DELETE FROM images WHERE task_id=?", id);
         db.update("INSERT INTO deleted_tasks(id,owner_id) VALUES(?,?)", id, owner);
         db.update("DELETE FROM tasks WHERE id=?", id);
@@ -317,10 +319,8 @@ public class TaskStore {
             var saved = images.save(generated, request.prompt(), new GalleryFiles.Context(task.id, task.owner, task.channelId), beforeBilling);
             ObjectNode result = json.object().put("provider", request.provider()).put("model", request.model()).put("createdAt", generated.createdAt());
             if (generated.text() != null && !generated.text().isBlank()) result.put("text", redact(generated.text(), request.apiKey()));
-            var entries = result.putArray("images");
-            saved.images().forEach(image -> entries.addObject().put("mimeType", image.mimeType()).put("url", image.url())
-                    .put("retentionDays", image.retentionDays()).put("expiresAt", image.expiresAt()));
-            completion = new Completion(task.id, result, saved.images(), saved.remoteBuckets(), saved.fallbacks());
+            setResultImages(result, saved.images());
+            completion = new Completion(task.id, result, saved.images(), saved.remoteBuckets(), saved.fallbacks(), null, null);
         } catch (Exception e) {
             ApiException failure = e instanceof ApiException api ? api : new ApiException("UNKNOWN", "生成或保存图片失败，请检查渠道与存储后手动重试。", 502, true);
             fail(task.id, failure);
@@ -331,8 +331,36 @@ public class TaskStore {
         }
         // A paid result must survive a database outage. Keep files and receipt on commit failure.
         writeReceipt(completion);
+        var context = new GalleryFiles.Context(task.id, task.owner, task.channelId);
+        var updated = new java.util.ArrayList<ImageRecord>();
+        var sizes = new java.util.HashMap<String,Long>();
+        var failures = new java.util.ArrayList<String>();
+        for (var original : completion.images) {
+            var thumbnail = images.thumbnail(original, context, completion.remoteBuckets.get(original.url()));
+            updated.add(thumbnail.image());
+            if (thumbnail.bytes() != null) sizes.put(original.id(), thumbnail.bytes());
+            if (thumbnail.failed()) failures.add(original.id());
+        }
+        ObjectNode result = completion.result.deepCopy();
+        setResultImages(result, updated);
+        var enriched = new Completion(task.id, result, updated, completion.remoteBuckets, completion.fallbacks, sizes, failures);
+        try {
+            writeReceipt(enriched);
+            completion = enriched;
+        } catch (IOException failure) {
+            completion = new Completion(task.id, completion.result, completion.images, completion.remoteBuckets,
+                    completion.fallbacks, null, completion.images.stream().map(ImageRecord::id).toList());
+        }
         finish(completion);
         removeReceipt(task.id);
+    }
+
+    private void setResultImages(ObjectNode result, List<ImageRecord> images) {
+        var entries = result.putArray("images");
+        images.forEach(image -> entries.addObject().put("id", image.id()).put("mimeType", image.mimeType())
+                .put("url", image.url()).put("thumbnailUrl", image.thumbnailUrl()).put("bytes", image.bytes())
+                .put("width", image.width()).put("height", image.height())
+                .put("retentionDays", image.retentionDays()).put("expiresAt", image.expiresAt()));
     }
 
     private void finish(Completion completion) {
@@ -350,7 +378,10 @@ public class TaskStore {
             var context = new GalleryFiles.Context(task.id, task.owner, task.channelId);
             for (ImageRecord image : completion.images) {
                 if (!image.url().startsWith("/api/images/" + task.id + "_")) throw new IllegalStateException("Receipt image belongs to another task");
-                images.publish(image, context, completion.remoteBuckets == null ? null : completion.remoteBuckets.get(image.url()));
+                String bucket = completion.remoteBuckets == null ? null : completion.remoteBuckets.get(image.url());
+                images.publish(image, context, bucket, completion.thumbnailSizes == null ? null : completion.thumbnailSizes.get(image.id()));
+                if (completion.thumbnailFailures != null && completion.thumbnailFailures.contains(image.id()))
+                    issues.thumbnailFailure(image.id(), task.id, task.owner, task.channelId, bucket);
             }
             images.abandon(task.id); // leftover remote attempts may still need deletion after a fallback
             return context;
@@ -424,7 +455,15 @@ public class TaskStore {
             channel.force(true);
         }
         try { Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
-        catch (AtomicMoveNotSupportedException e) { Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING); }
+        catch (AtomicMoveNotSupportedException e) {
+            // A filesystem without atomic replacement can still accept the first receipt.
+            // On enrichment, preserve the original receipt and let execute publish originals.
+            try { Files.move(temporary, destination); }
+            catch (java.nio.file.FileAlreadyExistsException existing) {
+                Files.deleteIfExists(temporary);
+                throw existing;
+            }
+        }
     }
     private Path receiptPath(String id) {
         if (!RequestParser.UUID_PATTERN.matcher(id).matches()) throw new IllegalArgumentException("Invalid task identifier");
@@ -482,10 +521,10 @@ public class TaskStore {
     }
     /** Internal recovery receipt. Only result and ImageRecord cross the public API boundary. */
     public record Completion(String id, ObjectNode result, List<ImageRecord> images, Map<String,String> remoteBuckets,
-                             List<GalleryFiles.Fallback> fallbacks) {
-        public Completion(String id, ObjectNode result, List<ImageRecord> images) { this(id, result, images, null, null); }
+                             List<GalleryFiles.Fallback> fallbacks, Map<String,Long> thumbnailSizes, List<String> thumbnailFailures) {
+        public Completion(String id, ObjectNode result, List<ImageRecord> images) { this(id, result, images, null, null, null, null); }
         public Completion(String id, ObjectNode result, List<ImageRecord> images, Map<String,String> remoteBuckets) {
-            this(id, result, images, remoteBuckets, null);
+            this(id, result, images, remoteBuckets, null, null, null);
         }
     }
 }

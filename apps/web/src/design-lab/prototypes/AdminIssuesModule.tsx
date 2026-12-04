@@ -15,17 +15,21 @@ import { formatLocalDateTime, formatRelativeAge } from '../utils/retentionFormat
 import type { LabLoadMode } from './MultiPagePrototypes'
 import pageStyles from '../../studio/Pages.module.css'
 import styles from '../../studio/AdminModules.module.css'
+import phaseStyles from '../components/LabPhase1.module.css'
 
 const ISSUE_KIND_META: Record<
   AdminIssueKind,
-  { label: string; badgeTone: 'fallback' | 'delete' | 'critical' }
+  { label: string; badgeTone: 'fallback' | 'delete' | 'critical' | 'thumbnail' }
 > = {
   GENERATION_FAILED: { label: '生图失败', badgeTone: 'critical' },
+  THUMBNAIL_FAILED: { label: '缩略图生成失败', badgeTone: 'thumbnail' },
   R2_FALLBACK: { label: 'R2 故障转存本地', badgeTone: 'fallback' },
   IMAGE_WRITE_FAILED: { label: '图片保存失败', badgeTone: 'critical' },
   IMAGE_READ_FAILED: { label: '图片读取失败', badgeTone: 'critical' },
   IMAGE_DELETE_FAILED: { label: '清理未完成', badgeTone: 'delete' },
 }
+
+type IssueKindFilter = 'all' | AdminIssueKind
 
 function shortUuid(id: string): string {
   return id.length > 14 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id
@@ -51,6 +55,7 @@ export function AdminIssuesModule({
   onNotify: (payload: SnackbarPayload) => void
 }) {
   const [statusFilter, setStatusFilter] = useState<'all' | AdminIssueStatus>('open')
+  const [kindFilter, setKindFilter] = useState<IssueKindFilter>('all')
   const [pageSize, setPageSize] = useState<'3' | '10' | '20'>('10')
   const [page, setPage] = useState(0)
   const [isRefreshing, setIsRefreshing] = useState(false)
@@ -67,6 +72,7 @@ export function AdminIssuesModule({
 
   const filtered = issues
     .filter((issue) => (statusFilter === 'all' ? true : issue.status === statusFilter))
+    .filter((issue) => (kindFilter === 'all' ? true : issue.kind === kindFilter))
     .slice()
     .sort((a, b) => b.lastSeen - a.lastSeen)
 
@@ -110,7 +116,27 @@ export function AdminIssuesModule({
         </div>
 
         <div className={styles.issuesRightControls}>
-          <div style={{ minWidth: 146 }}>
+          <div style={{ minWidth: 204 }}>
+            <StudioSelect<IssueKindFilter>
+              label="问题类型"
+              value={kindFilter}
+              options={[
+                { value: 'all', label: '全部类型' },
+                { value: 'THUMBNAIL_FAILED', label: '缩略图生成失败' },
+                { value: 'R2_FALLBACK', label: 'R2 故障转存本地' },
+                { value: 'GENERATION_FAILED', label: '生图失败' },
+                { value: 'IMAGE_WRITE_FAILED', label: '图片保存失败' },
+                { value: 'IMAGE_READ_FAILED', label: '图片读取失败' },
+                { value: 'IMAGE_DELETE_FAILED', label: '清理未完成' },
+              ]}
+              onChange={(next) => {
+                setKindFilter(next)
+                setPage(0)
+              }}
+            />
+          </div>
+
+          <div style={{ minWidth: 132 }}>
             <StudioSelect<'3' | '10' | '20'>
               label="每页条数"
               value={pageSize}
@@ -188,9 +214,11 @@ export function AdminIssuesModule({
             const kindBadgeClass =
               meta.badgeTone === 'critical'
                 ? styles.issueKindCritical
-                : meta.badgeTone === 'delete'
-                  ? styles.issueKindDelete
-                  : styles.issueKindFallback
+                : meta.badgeTone === 'thumbnail'
+                  ? phaseStyles.issueKindThumbnail
+                  : meta.badgeTone === 'delete'
+                    ? styles.issueKindDelete
+                    : styles.issueKindFallback
 
             return (
               <article
@@ -203,7 +231,7 @@ export function AdminIssuesModule({
                       className={`${styles.issueKindBadge} ${kindBadgeClass}`}
                       title={issue.kind}
                     >
-                      <Icon name="alert-circle" size={13} />
+                      <Icon name={issue.kind === 'THUMBNAIL_FAILED' ? 'image' : 'alert-circle'} size={13} />
                       <span>{meta.label}</span>
                     </span>
                     <span className={styles.issueCodeChip}>{issue.errorCode}</span>
@@ -222,6 +250,15 @@ export function AdminIssuesModule({
                     <LabIcon name="check-circle" size={15} />
                     <span>
                       已改存本地，用户可正常看图，不会重复扣费或重新生图。
+                    </span>
+                  </div>
+                ) : null}
+
+                {issue.kind === 'THUMBNAIL_FAILED' ? (
+                  <div className={phaseStyles.thumbnailSafeNotice}>
+                    <LabIcon name="check-circle" size={15} />
+                    <span>
+                      原图已安全保留，不影响用户查看与下载；图库与画布会自动回退显示原图，请排查 cwebp 编码工具或存储权限。
                     </span>
                   </div>
                 ) : null}

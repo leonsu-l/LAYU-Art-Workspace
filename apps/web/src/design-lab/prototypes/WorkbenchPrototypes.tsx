@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -26,6 +27,11 @@ import {
   SplitCtaSkeleton,
 } from '../../studio/Skeleton'
 import type { SnackbarPayload } from '../../studio/useSnackbar'
+import { getOutputSizeWarning } from '../../utils/outputImageSize'
+import {
+  ProgressiveLightbox,
+  type ProgressiveLightboxItem,
+} from '../components/ProgressiveLightbox'
 import {
   MOCK_ARTWORKS,
   MOCK_CATALOG_BY_CHANNEL,
@@ -34,8 +40,10 @@ import {
   MOCK_QUOTA,
   MOCK_TASKS,
   MOCK_TEMPLATES,
+  type LabMediaSampleMode,
+  type LabOriginalLoadMode,
 } from '../mockData'
-import { getImageRetentionSummary } from '../utils/retentionFormat'
+import { formatBytes, getImageRetentionSummary } from '../utils/retentionFormat'
 import {
   AccountPrototype,
   AdminPrototype,
@@ -47,8 +55,16 @@ import {
   type LabPageRoute,
 } from './MultiPagePrototypes'
 import styles from '../../studio/Workbench.module.css'
+import phaseStyles from '../components/LabPhase1.module.css'
 
-export type { LabAdminTab, LabGalleryScenario, LabLoadMode, LabPageRoute }
+export type {
+  LabAdminTab,
+  LabGalleryScenario,
+  LabLoadMode,
+  LabMediaSampleMode,
+  LabOriginalLoadMode,
+  LabPageRoute,
+}
 export type LabScenario =
   | 'succeeded'
   | 'multi'
@@ -72,6 +88,8 @@ interface WorkbenchPrototypeProps {
   loadMode?: LabLoadMode
   galleryScenario?: LabGalleryScenario
   adminTab?: LabAdminTab
+  originalLoadMode?: LabOriginalLoadMode
+  sampleMode?: LabMediaSampleMode
   viewportMode: 'desktop' | 'mobile'
   onPageChange: (page: LabPageRoute, enterOffsetX?: number) => void
   onScenarioChange: (scenario: LabScenario) => void
@@ -113,6 +131,8 @@ export function WorkbenchPrototype({
   loadMode = 'ready',
   galleryScenario = 'mixed',
   adminTab,
+  originalLoadMode = 'normal',
+  sampleMode = 'mixed-fallback',
   viewportMode,
   onPageChange,
   onScenarioChange,
@@ -136,6 +156,11 @@ export function WorkbenchPrototype({
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [selectedTaskId, setSelectedTaskId] = useState(MOCK_TASKS[0].id)
   const [recoverySubMode, setRecoverySubMode] = useState<'pending' | 'gone-410'>('pending')
+  const [canvasLightboxKey, setCanvasLightboxKey] = useState<string | null>(null)
+  const [canvasLightboxSeq, setCanvasLightboxSeq] = useState(0)
+  const [decodedFallbackDims, setDecodedFallbackDims] = useState<Record<string, { w: number; h: number }>>({})
+  const canvasFrameRefs = useRef<Record<string, HTMLButtonElement | null>>({})
+  const getCanvasOriginElement = useCallback((key: string) => canvasFrameRefs.current[key] ?? null, [])
 
   const [isNarrowViewport, setIsNarrowViewport] = useState(
     () => typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches,
@@ -306,12 +331,25 @@ export function WorkbenchPrototype({
   }
 
   function renderStageCanvas() {
-    const selectedTask = MOCK_TASKS.find((t) => t.id === selectedTaskId)
-    const multiTask = MOCK_TASKS.find((t) => t.id === 'task-5c9e0b12')
+    const visibleTasks =
+      sampleMode === 'standard'
+        ? MOCK_TASKS.filter(
+            (t) =>
+              t.status !== 'succeeded' ||
+              Boolean(t.result?.images[0]?.thumbnailUrl),
+          )
+        : MOCK_TASKS
+
+    const effectiveSelectedTaskId = visibleTasks.some((t) => t.id === selectedTaskId)
+      ? selectedTaskId
+      : (visibleTasks[0]?.id ?? '')
+
+    const selectedTask = visibleTasks.find((t) => t.id === effectiveSelectedTaskId)
+    const multiTask = visibleTasks.find((t) => t.id === 'task-5c9e0b12')
     const singleTask =
       selectedTask && selectedTask.status === 'succeeded' && (selectedTask.result?.images.length ?? 0) === 1
         ? selectedTask
-        : MOCK_TASKS[0]
+        : visibleTasks[0]
 
     const canvasTask =
       scenario === 'multi'
@@ -320,19 +358,84 @@ export function WorkbenchPrototype({
           ? singleTask
           : undefined
 
+    const activeFilmTaskId =
+      scenario === 'multi'
+        ? 'task-5c9e0b12'
+        : scenario === 'generating'
+          ? 'task-3d71a904'
+          : effectiveSelectedTaskId
+
     const activeImages =
-      canvasTask?.result?.images.map((img, index) => ({
-        src: img.url ?? MOCK_ARTWORKS.single,
-        label: `FRAME 0${index + 1}`,
-        size: canvasTask.requestedSize ? canvasTask.requestedSize.replace('x', ' × ') : '1360 × 1024',
-        retentionDays: img.retentionDays,
-        expiresAt: img.expiresAt,
-      })) ?? []
+      canvasTask?.result?.images.map((img, index) => {
+        const key = img.id || `${canvasTask.id}-${index}`
+        const originalUrl = img.url ?? MOCK_ARTWORKS.single
+        const previewSrc = img.thumbnailUrl ?? originalUrl
+        const decoded = decodedFallbackDims[key]
+        const resolvedW = img.width ?? decoded?.w ?? null
+        const resolvedH = img.height ?? decoded?.h ?? null
+        const aspectRatio =
+          resolvedW && resolvedH
+            ? `${resolvedW} / ${resolvedH}`
+            : /^\d+:\d+$/.test(canvasTask.expectedAspectRatio)
+              ? canvasTask.expectedAspectRatio.replace(':', ' / ')
+              : '4 / 3'
+        const sizeWarning =
+          canvasTask.provider === 'openai-compatible' && resolvedW && resolvedH
+            ? getOutputSizeWarning(
+                canvasTask.requestedSize,
+                canvasTask.expectedAspectRatio,
+                resolvedW,
+                resolvedH,
+              )
+            : null
+        const retentionSummary = getImageRetentionSummary(img.retentionDays, img.expiresAt, nowMs)
+        return {
+          key,
+          originalUrl,
+          thumbnailUrl: img.thumbnailUrl,
+          previewSrc,
+          width: img.width,
+          height: img.height,
+          resolvedW,
+          resolvedH,
+          bytes: img.bytes,
+          mimeType: img.mimeType,
+          isAnimated: img.mimeType === 'image/gif',
+          isLegacy: img.thumbnailUrl === null && img.width === null && img.height === null,
+          label: `FRAME 0${index + 1}`,
+          sizeLabel: resolvedW && resolvedH ? `${resolvedW} × ${resolvedH}` : null,
+          aspectRatio,
+          sizeWarning,
+          retentionDays: img.retentionDays,
+          expiresAt: img.expiresAt,
+          retentionDetail: retentionSummary.detailLabel,
+        }
+      }) ?? []
 
     const stageRetention =
       activeImages.length > 0
         ? getImageRetentionSummary(activeImages[0].retentionDays, activeImages[0].expiresAt, nowMs)
         : null
+
+    const canvasLightboxItems: ProgressiveLightboxItem[] = activeImages.map((img) => ({
+      key: img.key,
+      url: img.originalUrl,
+      thumbnailUrl: img.thumbnailUrl,
+      width: img.width,
+      height: img.height,
+      mimeType: img.mimeType,
+      bytes: img.bytes,
+      prompt: canvasTask?.prompt ?? '',
+      model: canvasTask?.model ?? effectiveModel,
+      createdAt: canvasTask?.createdAt ?? new Date(nowMs).toISOString(),
+      groupLabel: activeImages.length > 1 ? `同组 ${activeImages.length} 张` : '单图作品',
+      retentionDetail: img.retentionDetail,
+    }))
+
+    function openCanvasLightbox(key: string) {
+      setCanvasLightboxSeq((seq) => seq + 1)
+      setCanvasLightboxKey(key)
+    }
 
     return (
       <div className={styles.stageCard}>
@@ -363,7 +466,8 @@ export function WorkbenchPrototype({
                       : `已完成 · ${activeImages.length} 张`}
             </span>
             <span className={styles.stageMetaMono}>
-              {canvasTask?.model || effectiveModel || '未选模型'} · {canvasTask?.expectedAspectRatio || (ratio === 'auto' ? '自动比例' : ratio)}
+              {canvasTask?.model || effectiveModel || '未选模型'} ·{' '}
+              {canvasTask?.requestedSize || canvasTask?.expectedAspectRatio || (ratio === 'auto' ? '自动比例' : ratio)}
             </span>
             {stageRetention ? (
               <span
@@ -387,9 +491,14 @@ export function WorkbenchPrototype({
               <RippleButton
                 type="button"
                 className={styles.stageTonalBtn}
-                onClick={() =>
-                  onNotify({ tone: 'info', message: `已模拟下载当前画布原图（${activeImages.length} 张）。` })
-                }
+                onClick={() => {
+                  const totalOriginalBytes = activeImages.reduce((sum, item) => sum + item.bytes, 0)
+                  const singleDims = activeImages.length === 1 && activeImages[0].sizeLabel ? `${activeImages[0].sizeLabel} · ` : ''
+                  onNotify({
+                    tone: 'info',
+                    message: `已模拟下载原图（${activeImages.length} 张 · ${singleDims}${formatBytes(totalOriginalBytes)}）`,
+                  })
+                }}
               >
                 <Icon name="download" size={14} />
                 <span>下载原图</span>
@@ -446,37 +555,119 @@ export function WorkbenchPrototype({
               </div>
             </div>
           ) : (
-            <div className={activeImages.length > 1 ? styles.multiGrid : styles.singleLightbox}>
+            <div
+              className={
+                activeImages.length > 1
+                  ? styles.multiGrid
+                  : `${styles.singleLightbox} ${
+                      activeImages[0]?.resolvedW &&
+                      activeImages[0]?.resolvedH &&
+                      activeImages[0].resolvedW / activeImages[0].resolvedH <= 1.15
+                        ? phaseStyles.canvasSingleClamp
+                        : ''
+                    }`
+              }
+            >
               {activeImages.map((img, idx) => (
-                <figure key={img.label} className={styles.artworkFigure}>
-                  <ShimmerImage
-                    src={img.src}
-                    alt={img.label}
-                    aspectRatio="4 / 3"
-                    iconSize={26}
-                    staggerIndex={idx}
-                  />
-                  <figcaption className={styles.artworkCaption}>
-                    <span>{img.label}</span>
-                    <span>{img.size}</span>
-                  </figcaption>
-                </figure>
+                <div key={img.key}>
+                  <figure className={styles.artworkFigure}>
+                    <RippleButton
+                      ref={(el) => {
+                        canvasFrameRefs.current[img.key] = el
+                      }}
+                      type="button"
+                      rippleTone="light"
+                      className={`${phaseStyles.canvasFigureBtn} ${canvasLightboxKey === img.key ? phaseStyles.canvasFigureHidden : ''}`}
+                      aria-label={`查看大图与原图 ${img.label}`}
+                      onClick={() => openCanvasLightbox(img.key)}
+                    >
+                      <ShimmerImage
+                        src={img.previewSrc}
+                        alt={img.label}
+                        aspectRatio={activeImages.length > 1 ? '1 / 1' : img.aspectRatio}
+                        iconSize={26}
+                        staggerIndex={idx}
+                        onDimensions={(w, h) => {
+                          if (img.width === null || img.height === null) {
+                            setDecodedFallbackDims((prev) =>
+                              prev[img.key]?.w === w && prev[img.key]?.h === h
+                                ? prev
+                                : { ...prev, [img.key]: { w, h } },
+                            )
+                          }
+                        }}
+                      />
+                      {img.isAnimated ? (
+                        <span className={phaseStyles.mediaCornerBadge} aria-label="GIF 动图">
+                          <span className={phaseStyles.mediaCornerDot} aria-hidden="true" />
+                          <span>GIF</span>
+                        </span>
+                      ) : null}
+                      <span className={phaseStyles.canvasZoomHint}>
+                        <Icon name="eye" size={14} />
+                        <span>{img.isAnimated ? '查看动图原图' : '查看大图 · 原图'}</span>
+                      </span>
+                    </RippleButton>
+
+                    <figcaption className={phaseStyles.canvasCaptionRich}>
+                      <span className={phaseStyles.canvasCaptionLeft}>
+                        <span>{img.label}</span>
+                        <span className={phaseStyles.canvasFrameHint}>
+                          {img.thumbnailUrl
+                            ? '· 缩略预览'
+                            : img.isAnimated
+                              ? '· 动图原图'
+                              : img.isLegacy
+                                ? '· 原图直出'
+                                : ''}
+                        </span>
+                      </span>
+                      <span className={phaseStyles.canvasCaptionRight}>
+                        <span>{img.sizeLabel ?? formatBytes(img.bytes)}</span>
+                        <RippleButton
+                          type="button"
+                          className={phaseStyles.canvasFrameDownloadBtn}
+                          aria-label={`下载原图 ${img.label}`}
+                          title={`下载原图（${formatBytes(img.bytes)}）`}
+                          onClick={() =>
+                            onNotify({
+                              tone: 'info',
+                              message: `已模拟下载 ${img.label} 原图（${img.sizeLabel ? `${img.sizeLabel} · ` : ''}${formatBytes(img.bytes)}）`,
+                            })
+                          }
+                        >
+                          <Icon name="download" size={13} />
+                        </RippleButton>
+                      </span>
+                    </figcaption>
+                  </figure>
+
+                  {img.sizeWarning ? (
+                    <p role="status" className={phaseStyles.sizeWarningBanner}>
+                      <Icon name="alert-circle" size={15} />
+                      <span>{img.sizeWarning} 原图已保留。</span>
+                    </p>
+                  ) : null}
+                </div>
               ))}
             </div>
           )}
         </div>
 
-        {/* Integrated Tonal Filmstrip */}
+        {/* Integrated Tonal Filmstrip (always loads lightweight thumbnailUrl ?? url) */}
         <div className={styles.filmstripDock} aria-label="最近任务记录">
           <div className={styles.filmstripHead}>
             <span>任务胶卷</span>
-            <span className={styles.filmstripCount}>{MOCK_TASKS.length} 条记录 · 点击切换画布</span>
+            <span className={styles.filmstripCount}>
+              {visibleTasks.length} 条记录 · 缩略图快速加载 · 点击切换画布
+            </span>
           </div>
           <div className={styles.filmstripRow}>
-            {MOCK_TASKS.map((task) => {
-              const selected = task.id === selectedTaskId
+            {visibleTasks.map((task) => {
+              const selected = task.id === activeFilmTaskId
               const firstImage = task.result?.images[0]
-              const thumb = firstImage?.url
+              const thumb = firstImage?.thumbnailUrl ?? firstImage?.url
+              const isGifTask = firstImage?.mimeType === 'image/gif'
               const taskRetention =
                 task.status === 'succeeded' && firstImage
                   ? getImageRetentionSummary(firstImage.retentionDays, firstImage.expiresAt, nowMs)
@@ -505,9 +696,16 @@ export function WorkbenchPrototype({
                     }
                   }}
                 >
-                  <span className={styles.filmThumb}>
+                  <span className={`${styles.filmThumb} ${phaseStyles.filmThumbRelative}`}>
                     {thumb ? (
-                      <ShimmerImage src={thumb} alt="" aspectRatio="1 / 1" iconSize={14} />
+                      <>
+                        <ShimmerImage src={thumb} alt="" aspectRatio="1 / 1" iconSize={14} />
+                        {isGifTask ? (
+                          <span className={phaseStyles.filmThumbGifTag} aria-hidden="true">
+                            GIF
+                          </span>
+                        ) : null}
+                      </>
                     ) : (
                       <Icon
                         name={task.status === 'running' ? 'loader' : 'alert-circle'}
@@ -545,6 +743,29 @@ export function WorkbenchPrototype({
             })}
           </div>
         </div>
+
+        <ProgressiveLightbox
+          items={canvasLightboxItems}
+          activeKey={canvasLightboxKey}
+          openSeq={canvasLightboxSeq}
+          overlayId="lab-overlay-root"
+          originalLoadMode={originalLoadMode}
+          getOriginElement={getCanvasOriginElement}
+          onStep={(nextItem) => setCanvasLightboxKey(nextItem.key)}
+          onClose={() => setCanvasLightboxKey(null)}
+          onDownload={(item) =>
+            onNotify({
+              tone: 'info',
+              message: `已模拟下载原图（${item.width && item.height ? `${item.width} × ${item.height} · ` : ''}${formatBytes(item.bytes)}）`,
+            })
+          }
+          onRetrySuccess={(item) =>
+            onNotify({
+              tone: 'success',
+              message: `原图重试加载成功（${formatBytes(item.bytes)}）`,
+            })
+          }
+        />
       </div>
     )
   }
@@ -1075,6 +1296,8 @@ export function WorkbenchPrototype({
         <GalleryPrototype
           loadMode={loadMode}
           galleryScenario={galleryScenario}
+          originalLoadMode={originalLoadMode}
+          sampleMode={sampleMode}
           onGalleryScenarioChange={onGalleryScenarioChange}
           onGoWorkbench={() => handleTabSwitch('workbench')}
           onNotify={onNotify}

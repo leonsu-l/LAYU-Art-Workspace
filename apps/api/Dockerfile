@@ -6,7 +6,7 @@ COPY apps/api/src/main ./src/main
 RUN --mount=type=cache,target=/root/.m2 mvn -B -ntp -DskipTests package
 
 FROM eclipse-temurin:21-jre-alpine
-RUN addgroup -S studio && adduser -S -G studio studio && mkdir -p /app/data && chown -R studio:studio /app
+RUN apk add --no-cache libwebp-tools && addgroup -S studio && adduser -S -G studio studio && mkdir -p /app/data && chown -R studio:studio /app
 WORKDIR /app
 COPY --from=build /build/target/studio-api-1.0.0.jar /app/studio-api.jar
 USER studio

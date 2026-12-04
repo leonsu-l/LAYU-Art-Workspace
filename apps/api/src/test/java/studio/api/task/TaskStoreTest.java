@@ -48,6 +48,10 @@ class TaskStoreTest {
     @TempDir Path temp;
 
     private Fixture fixture() throws Exception {
+        return fixture(new studio.api.storage.ThumbnailEncoder("missing-cwebp-test"));
+    }
+
+    private Fixture fixture(studio.api.storage.ThumbnailEncoder encoder) throws Exception {
         Path data = temp.resolve("data");
         Files.createDirectories(data);
         JdbcDataSource source = new JdbcDataSource();
@@ -69,7 +73,7 @@ class TaskStoreTest {
         StorageSettings settings = new StorageSettings(jdbc, transactions, secrets);
         OpsIssues issues = new OpsIssues(jdbc, manager);
         R2Client r2 = mock(R2Client.class);
-        GalleryFiles files = new GalleryFiles(jdbc, transactions, json, settings, images, r2, issues);
+        GalleryFiles files = new GalleryFiles(jdbc, transactions, json, settings, images, r2, issues, encoder);
         return new Fixture(data, source, jdbc, json, secrets, images, provider, calls, tx, settings, issues, r2, files);
     }
 
@@ -352,6 +356,10 @@ class TaskStoreTest {
             assertNull(f.jdbc.queryForObject("SELECT bucket_id FROM images WHERE task_id=?", String.class, id));
             assertArrayEquals(PNG, recovered.readImage("owner", url).bytes());
             assertTrue(f.issues.list(0, 10, "open").issues().stream().anyMatch(i -> i.kind() == OpsIssues.Kind.R2_FALLBACK));
+            var thumbnailIssues = f.issues.list(0, 10, "open").issues().stream()
+                    .filter(i -> i.kind() == OpsIssues.Kind.THUMBNAIL_FAILED).toList();
+            assertEquals(1, thumbnailIssues.size());
+            assertEquals(1, thumbnailIssues.getFirst().occurrences());
             assertFalse(Files.exists(f.data.resolve("pending-local").resolve(url.substring("/api/images/".length()))));
             assertFalse(Files.exists(receiptPath));
         } finally { recovered.shutdown(); }
@@ -387,6 +395,153 @@ class TaskStoreTest {
             assertTrue(store.gallery("owner").isEmpty());
             assertEquals(410, assertThrows(ApiException.class, () -> store.get("owner", id)).status());
             for (var image : saved) assertThrows(ApiException.class, () -> f.images.read(image.url()));
+        } finally { store.shutdown(); }
+    }
+
+    @Test void recoversEnrichedReceiptAndDeletesPublishedPair() throws Exception {
+        var f = fixture(studio.api.storage.ThumbnailEncoderTest.encoder("ok"));
+        var jpeg = studio.api.storage.ThumbnailEncoderTest.sample("oriented.jpeg");
+        var image = new GeneratedImage("image/jpeg", Base64.getEncoder().encodeToString(jpeg), null);
+        ImageProvider provider = request -> {
+            f.calls.incrementAndGet();
+            return new ProviderResult(request.provider(), request.model(), null, List.of(image), "2026-01-01T00:00:00Z");
+        };
+        JdbcTemplate offline = spy(f.jdbc);
+        var finishAttempted = new AtomicBoolean();
+        doAnswer(call -> {
+            finishAttempted.set(true);
+            throw new DataAccessResourceFailureException("simulated outage");
+        }).when(offline).update(startsWith("UPDATE tasks SET status='succeeded'"), any(Object[].class));
+        var first = new TaskStore(offline, f.tx, f.json, f.secrets, provider, f.files, f.issues, f.data.toString(), true);
+        first.initialize();
+        String id = newId();
+        try {
+            first.create("owner", id, request(f, "key"));
+            first.pump();
+            await(finishAttempted::get);
+        } finally { first.shutdown(); }
+        assertEquals(2, f.jdbc.queryForObject("SELECT COUNT(*) FROM file_deletions WHERE staged", Integer.class));
+        var recovered = store(f);
+        try {
+            var saved = recovered.gallery("owner").getFirst();
+            assertNotNull(saved.thumbnailUrl());
+            assertTrue(f.images.read(saved.thumbnailUrl()).length < jpeg.length);
+            assertEquals(saved.thumbnailUrl(), recovered.list("owner").getFirst().at("/result/images/0/thumbnailUrl").textValue());
+            assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM file_deletions", Integer.class));
+            recovered.deleteImages("owner", List.of(saved.id()));
+            for (String url : List.of(saved.url(), saved.thumbnailUrl()))
+                assertThrows(ApiException.class, () -> f.images.read(url));
+            assertEquals(1, f.calls.get());
+        } finally { recovered.shutdown(); }
+    }
+
+    @Test void skipCasesPublishDimensionsWithoutIssues() throws Exception {
+        var f = fixture(studio.api.storage.ThumbnailEncoderTest.encoder("ok"));
+        var items = new java.util.ArrayList<GeneratedImage>();
+        for (String filename : List.of("animated.gif", "animated.png", "animated.webp", "small.webp")) {
+            var bytes = studio.api.storage.ThumbnailEncoderTest.sample(filename);
+            items.add(new GeneratedImage("image/" + filename.substring(filename.indexOf('.') + 1),
+                    Base64.getEncoder().encodeToString(bytes), null));
+        }
+        var store = store(f, request -> new ProviderResult(request.provider(), request.model(), null, items, "2026-01-01T00:00:00Z"));
+        try {
+            String id = newId();
+            store.create("owner", id, request(f, "key"));
+            assertEquals("succeeded", runToTerminal(store, "owner", id).path("status").textValue());
+            for (var image : store.gallery("owner")) {
+                assertNull(image.thumbnailUrl());
+                assertEquals(48, image.width());
+                assertEquals(24, image.height());
+            }
+            assertEquals(0, f.issues.openCount());
+        } finally { store.shutdown(); }
+    }
+
+    @Test void thumbnailWritesFollowOriginalLocationAndUncertainPutsAreRetried() throws Exception {
+        var f = fixture(studio.api.storage.ThumbnailEncoderTest.encoder("ok"));
+        String bucket = bucket(f, "thumb-storage");
+        policy(f, bucket, null);
+        byte[] jpeg = studio.api.storage.ThumbnailEncoderTest.sample("oriented.jpeg");
+        Map<String, byte[]> remote = new ConcurrentHashMap<>();
+        var originals = new AtomicInteger();
+        var thumbs = new AtomicInteger();
+        doAnswer(call -> {
+            assertEquals(bucket, call.<R2Bucket>getArgument(0).id());
+            String key = call.getArgument(1);
+            remote.put(key, call.getArgument(3));
+            // Second original falls back locally. The second remote thumbnail PUT loses its response.
+            if (key.endsWith(".thumb.webp") ? thumbs.incrementAndGet() == 2 : originals.incrementAndGet() == 2)
+                throw new ApiException("NETWORK", "private detail", 502, true);
+            return null;
+        }).when(f.r2).put(any(), anyString(), anyString(), any());
+        when(f.r2.read(any(), anyString())).thenAnswer(c -> remote.get(c.<String>getArgument(1)));
+        var item = new GeneratedImage("image/jpeg", Base64.getEncoder().encodeToString(jpeg), null);
+        TaskStore store = store(f, request -> new ProviderResult(request.provider(), request.model(), null,
+                List.of(item, item, item), "2026-01-01T00:00:00Z"));
+        try {
+            String id = newId();
+            store.create("owner", id, request(f, "key"));
+            var result = runToTerminal(store, "owner", id).path("result").path("images");
+            assertEquals(3, result.size());
+            var first = result.get(0);
+            assertEquals(24, first.path("width").intValue());
+            assertEquals(48, first.path("height").intValue());
+            assertEquals(jpeg.length, first.path("bytes").intValue());
+            assertTrue(first.hasNonNull("id"));
+            String remoteThumb = first.path("thumbnailUrl").textValue();
+            String localThumb = result.get(1).path("thumbnailUrl").textValue();
+            assertTrue(result.get(2).get("thumbnailUrl").isNull());
+            assertEquals("image/webp", store.readImage("owner", remoteThumb).mimeType());
+            assertEquals(404, assertThrows(ApiException.class, () -> store.readImage("foreign", remoteThumb)).status());
+            assertArrayEquals(jpeg, store.readImage("owner", result.get(2).path("url").textValue()).bytes());
+            assertEquals(2, thumbs.get());
+            long thumbnailBytes = store.readImage("owner", remoteThumb).bytes().length;
+            assertEquals(new StorageSettings.ApplicationUsage(2, jpeg.length * 2L + thumbnailBytes), f.settings.applicationUsage(bucket));
+            assertEquals(3L * jpeg.length, store.stats("owner").get("totalBytes"));
+            assertTrue(store.gallery("owner").stream().anyMatch(i -> remoteThumb.equals(i.thumbnailUrl())));
+            assertEquals(1, f.jdbc.queryForObject("SELECT COUNT(*) FROM file_deletions WHERE url LIKE '%.thumb.webp' AND verify_after IS NOT NULL AND NOT staged", Integer.class));
+            assertEquals(1, f.jdbc.queryForObject("SELECT COUNT(*) FROM admin_issues WHERE kind='THUMBNAIL_FAILED'", Integer.class));
+
+            Path marker = f.data.resolve("pending-local").resolve(localThumb.substring("/api/images/".length()));
+            Files.createDirectories(marker.getParent());
+            Files.createFile(marker);
+            f.files.clean(true, null);
+            assertFalse(Files.exists(marker));
+            assertTrue(f.images.read(localThumb).length > 0);
+            policy(f, null, null);
+            f.jdbc.update("UPDATE tasks SET expires_at=0 WHERE id=?", id);
+            assertEquals(404, assertThrows(ApiException.class, () -> store.readImage("owner", localThumb)).status());
+            store.maintainImages();
+            assertThrows(ApiException.class, () -> f.images.read(localThumb));
+            verify(f.r2).delete(any(), eq(remoteThumb.substring("/api/images/".length())));
+            assertEquals(409, assertThrows(ApiException.class, () -> f.settings.delete(bucket)).status());
+        } finally { store.shutdown(); }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"fail","timeout","missing"})
+    void processFailuresKeepDimensionsAndRaiseOneIssuePerImage(String mode) throws Exception {
+        var encoder = mode.equals("missing") ? new studio.api.storage.ThumbnailEncoder("missing-cwebp-test")
+                : studio.api.storage.ThumbnailEncoderTest.encoder(mode);
+        var f = fixture(encoder);
+        byte[] jpeg = studio.api.storage.ThumbnailEncoderTest.sample("oriented.jpeg");
+        var item = new GeneratedImage("image/jpeg", Base64.getEncoder().encodeToString(jpeg), null);
+        var store = store(f, request -> new ProviderResult(request.provider(), request.model(), null,
+                List.of(item), "2026-01-01T00:00:00Z"));
+        try {
+            String id = newId();
+            store.create("owner", id, request(f, "key"));
+            var task = runToTerminal(store, "owner", id);
+            assertEquals("succeeded", task.path("status").asText());
+            var image = task.path("result").path("images").get(0);
+            assertTrue(image.get("thumbnailUrl").isNull());
+            assertEquals(24, image.get("width").intValue());
+            assertEquals(1, f.issues.openCount());
+            var issue = f.issues.list(0, 10, null).issues().getFirst();
+            assertEquals(OpsIssues.Kind.THUMBNAIL_FAILED, issue.kind());
+            f.issues.thumbnailFailure(issue.id(), id, null, null, null);
+            assertEquals(1, f.issues.list(0, 10, null).issues().getFirst().occurrences());
+            assertArrayEquals(jpeg, store.readImage("owner", image.get("url").textValue()).bytes());
         } finally { store.shutdown(); }
     }
 

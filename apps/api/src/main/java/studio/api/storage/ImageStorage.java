@@ -128,22 +128,10 @@ public class ImageStorage {
             throw badResponse("图片路径无效。");
         }
         String filename = url.substring(PREFIX.length());
-        if (!filename.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\.(png|jpg|gif|webp)")) {
-            throw badResponse("图片路径无效。");
-        }
-        String[] components = filename.split("[_.]", 3);
-        if (!isCanonicalUuid(components[0]) || !isCanonicalUuid(components[1])) throw badResponse("图片路径无效。");
+        if (!ImageFilename.valid(filename)) throw badResponse("图片路径无效。");
         Path target = directory.resolve(filename).normalize();
         if (!target.startsWith(directory) || !target.isAbsolute()) throw badResponse("图片路径越界。");
         return target;
-    }
-
-    private static boolean isCanonicalUuid(String value) {
-        try {
-            return UUID.fromString(value).toString().equalsIgnoreCase(value);
-        } catch (IllegalArgumentException exception) {
-            return false;
-        }
     }
 
     private static void writeAtomically(Path target, byte[] bytes) throws IOException {

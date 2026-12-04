@@ -32,6 +32,8 @@ import {
   type LabAdminTab,
   type LabGalleryScenario,
   type LabLoadMode,
+  type LabMediaSampleMode,
+  type LabOriginalLoadMode,
   type LabPageRoute,
   type LabPageTransition,
   type LabScenario,
@@ -52,6 +54,8 @@ export function DesignLabApp() {
   const [galleryScenario, setGalleryScenario] = useState<LabGalleryScenario>('mixed')
   const [adminTab, setAdminTab] = useState<LabAdminTab>('storage')
   const [loadMode, setLoadMode] = useState<LabLoadMode>('ready')
+  const [originalLoadMode, setOriginalLoadMode] = useState<LabOriginalLoadMode>('normal')
+  const [sampleMode, setSampleMode] = useState<LabMediaSampleMode>('mixed-fallback')
   const [sandboxSkeleton, setSandboxSkeleton] = useState(true)
   const [demoCatalogLoading, setDemoCatalogLoading] = useState(false)
   const [viewportMode, setViewportMode] = useState<'desktop' | 'mobile'>('desktop')
@@ -246,6 +250,12 @@ export function DesignLabApp() {
                   title: '图片有效期、R2 存储治理与运维日志解耦',
                   problem: '普通用户易被存储后端或回退细节混淆，且管理员需对比本应用统计与 Cloudflare 整桶样本并区分 409 引用与网络失败。',
                   solution: '用户侧仅展示新图默认政策与每张图的真实本地到期日（屏蔽桶/本地/回退）；管理侧在 /admin 新增「存储管理」与「问题日志」，严守只写凭据、非可用状态不显示 0 与安全排查边界。',
+                },
+                {
+                  id: '08',
+                  title: '自动高质量低占用缩略图与 Lightbox 原图渐进预览',
+                  problem: '图库网格、任务胶卷与工作台主画布直接加载数 MB 原图导致流量大、加载慢，而点开大图又不能出现黑屏或尺寸失真。',
+                  solution: '默认列表与主画布仅拉取 WebP 缩略图并依据后端元数据精确呈现真实原图宽高与 OpenAI 尺寸告警；全屏 Lightbox 以缩略图无缝首帧占位并渐进淡入原图（兼容动图直出、存量旧图回退与失败重试）；管理后台补充 THUMBNAIL_FAILED 日志与 R2 含缩略图口径。',
                 },
               ].map((item) => (
                 <article key={item.id} className={styles.auditCard}>
@@ -714,6 +724,51 @@ export function DesignLabApp() {
                 </div>
               )}
 
+              {activePage === 'workbench' || activePage === 'gallery' ? (
+                <>
+                  <div className={styles.protoGroup}>
+                    <span className={styles.protoLabel}>原图加载模式：</span>
+                    {(
+                      [
+                        { id: 'normal', label: '正常加载 (350ms)' },
+                        { id: 'slow', label: '慢网模拟 (1.6s)' },
+                        { id: 'error', label: '加载失败降级' },
+                      ] as const
+                    ).map((item) => (
+                      <RippleButton
+                        key={item.id}
+                        type="button"
+                        aria-pressed={originalLoadMode === item.id}
+                        className={`${styles.scenarioBtn} ${originalLoadMode === item.id ? styles.scenarioBtnActive : ''}`}
+                        onClick={() => setOriginalLoadMode(item.id)}
+                      >
+                        {item.label}
+                      </RippleButton>
+                    ))}
+                  </div>
+
+                  <div className={styles.protoGroup}>
+                    <span className={styles.protoLabel}>图片样本态：</span>
+                    {(
+                      [
+                        { id: 'standard', label: '常规缩略图' },
+                        { id: 'mixed-fallback', label: '含动图与旧图回退' },
+                      ] as const
+                    ).map((item) => (
+                      <RippleButton
+                        key={item.id}
+                        type="button"
+                        aria-pressed={sampleMode === item.id}
+                        className={`${styles.scenarioBtn} ${sampleMode === item.id ? styles.scenarioBtnActive : ''}`}
+                        onClick={() => setSampleMode(item.id)}
+                      >
+                        {item.label}
+                      </RippleButton>
+                    ))}
+                  </div>
+                </>
+              ) : null}
+
               <div className={styles.protoGroup}>
                 <span className={styles.protoLabel}>视口：</span>
                 <RippleButton
@@ -747,6 +802,8 @@ export function DesignLabApp() {
               loadMode={loadMode}
               galleryScenario={galleryScenario}
               adminTab={adminTab}
+              originalLoadMode={originalLoadMode}
+              sampleMode={sampleMode}
               viewportMode={viewportMode}
               onPageChange={handleNavigatePage}
               onScenarioChange={setScenario}
@@ -846,7 +903,16 @@ export function DesignLabApp() {
                   title: '图片有效期、R2 存储管理与站内待处理问题日志',
                   body: (
                     <>
-                      围绕 <code>docs/IMAGE_STORAGE_FRONTEND_HANDOFF.md</code> 完成端到端原型扩展：<code>/</code> 与 <code>/gallery</code> 严格隔离存储来源与回退信息，区分新图政策与单图真实有效期（含空图库、混排、404 清理与 410 防重放）；<code>/admin</code> 扩充 <strong>存储管理</strong>（独立策略、R2 桶创建与只写凭据轮换、双口径用量对比及 5 种官方状态、区分 409 与网络失败删除）与 <strong>问题日志</strong>（<code>openCount</code> 徽标、状态筛选、Unix 毫秒时间与重开周期）。
+                      围绕存储与有效期治理完成端到端原型扩展：<code>/</code> 与 <code>/gallery</code> 严格隔离存储来源与回退信息，区分新图政策与单图真实有效期（含空图库、混排、404 清理与 410 防重放）；<code>/admin</code> 扩充 <strong>存储管理</strong>（独立策略、R2 桶创建与只写凭据轮换、双口径用量对比及 5 种官方状态、区分 409 与网络失败删除）与 <strong>问题日志</strong>（<code>openCount</code> 徽标、状态筛选、Unix 毫秒时间与重开周期）。
+                    </>
+                  ),
+                },
+                {
+                  code: 'D10',
+                  title: '自动高质量低占用缩略图与渐进原图 Lightbox',
+                  body: (
+                    <>
+                      工作台主画布、底部任务胶卷与云端图库网格默认加载 <code>thumbnailUrl ?? url</code>，并由后端原图宽高元数据精确呈现尺寸及 OpenAI 尺寸告警；点击主画布或图库卡片开启全屏 <code>ProgressiveLightbox</code>，首帧瞬时复用缩略图占位，后台按需加载并交叉淡入清晰原图（支持慢网态、失败保留缩略图重试、GIF 动图直出与存量旧图无感回退）；管理后台补充 <code>THUMBNAIL_FAILED</code> 日志及 R2 含缩略图用量口径。
                     </>
                   ),
                 },

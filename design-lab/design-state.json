@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "project": "NanoBanana Studio",
-  "activeTask": "将方向 A 已批准的五组页面接入生产应用（已完成）",
-  "currentFocus": "production-integrated",
+  "activeTask": "阶段一：自动高质量低占用缩略图 Design Lab 原型（待用户审核）",
+  "currentFocus": "phase1-thumbnails-lab-review",
   "designDirection": {
     "summary": "Selected Direction A (Cobalt Studio): authentic Material 3 Expressive across all 5 application pages with 5-level cool slate tonal surfaces (zero 1px border cages), Cobalt Primary + Muted Blue Secondary Container + Warm Amber Tertiary Container, connected button groups with overshoot-safe shape morphing, M3 Split CTA, radial ripples, tonal filled StudioSelect, and Cobalt-tinted M3 Expressive Shimmer Skeleton Loading.",
     "tokenFiles": [
@@ -100,6 +100,30 @@
       "location": "apps/web/src/design-lab/utils/retentionFormat.ts",
       "notes": "Pure helpers for per-image/legacy retention summaries, UTC->local formatting, byte formatting, and R2 account/bucket/credential/retention validation matching backend rules.",
       "productionPath": "apps/web/src/utils/retentionFormat.ts"
+    },
+    {
+      "id": "lab-progressive-lightbox",
+      "name": "Phase 1 Progressive Original Lightbox",
+      "kind": "component",
+      "status": "experimental",
+      "location": "apps/web/src/design-lab/components/ProgressiveLightbox.tsx",
+      "notes": "Shared by Workbench main canvas and Gallery grid in Design Lab. Parabolic container morph + instant thumbnail first-frame + background original cross-fade (normal/slow/error+retry) + GIF/legacy direct display."
+    },
+    {
+      "id": "lab-gallery-thumbnails",
+      "name": "Phase 1 Thumbnail-First Gallery View Prototype",
+      "kind": "page",
+      "status": "experimental",
+      "location": "apps/web/src/design-lab/components/LabGalleryView.tsx",
+      "notes": "Design Lab-scoped gallery grid using thumbnailUrl ?? url, displaying true original pixel dimensions & bytes, GIF corner badge, seamless legacy fallback, and ProgressiveLightbox."
+    },
+    {
+      "id": "lab-phase1-styles",
+      "name": "Phase 1 Design Lab Scoped CSS Module",
+      "kind": "style",
+      "status": "experimental",
+      "location": "apps/web/src/design-lab/components/LabPhase1.module.css",
+      "notes": "Scoped styles for progressive lightbox HUD pills, workbench artwork hover affordance, GIF badges, THUMBNAIL_FAILED issue tone, and R2 accounting chips."
     }
   ],
   "experiments": [
@@ -139,11 +163,16 @@
     "dec-007-gallery-selected-hover-and-m3-shimmer-skeleton",
     "dec-008-unified-m3-ripple-button-reuse",
     "dec-009-image-retention-storage-and-issues",
-    "dec-010-production-integration"
+    "dec-010-production-integration",
+    "dec-011-phase1-thumbnails-and-progressive-lightbox"
   ],
-  "openQuestions": [],
-  "nextSuggestedAction": "在已配置的测试账号验证 R2 官方统计与问题处理流程。",
-  "updatedAt": "2026-11-25",
+  "openQuestions": [
+    "确认工作台主画布悬停放大提示、Caption 缩略预览标注与 OpenAI 尺寸告警视觉层级",
+    "确认全屏 Lightbox 渐进加载胶囊在正常、慢网、失败降级重试及手机 390px 下的交互细节",
+    "确认站点管理问题日志 THUMBNAIL_FAILED 标签色系及存储管理含缩略图口径文案"
+  ],
+  "nextSuggestedAction": "用户在 /design-lab.html 审核阶段一（缩略图）原型通过后，合入 main 并执行前端生产页面集成。",
+  "updatedAt": "2026-12-04",
   "productionIntegration": {
     "branch": "feat/image-storage-ui-integration",
     "entry": "apps/web/src/main.tsx",

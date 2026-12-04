@@ -28,6 +28,7 @@ import {
 import type { LabLoadMode } from './MultiPagePrototypes'
 import pageStyles from '../../studio/Pages.module.css'
 import styles from '../../studio/AdminModules.module.css'
+import phaseStyles from '../components/LabPhase1.module.css'
 
 const LOCAL_BUCKET_VALUE = '__local__'
 
@@ -921,22 +922,28 @@ export function AdminStorageModule({
                       <div className={styles.usageCardTop}>
                         <span className={styles.usageCardTitle}>
                           <LabIcon name="database" size={15} />
-                          <span>本应用图片</span>
+                          <span>本应用用量</span>
                         </span>
                         <span className={pageStyles.statusOn}>实时</span>
                       </div>
                       <div className={styles.usageMetricRow}>
                         <div className={styles.usageMetric}>
-                          <span>图片数</span>
-                          <strong>{activeUsage.application.imageCount} 张</strong>
+                          <span className={phaseStyles.usageMetricLabelRow}>
+                            <span>作品数</span>
+                            <span className={phaseStyles.usageScopeChip}>按原图计数</span>
+                          </span>
+                          <strong className={phaseStyles.usageMetricVal}>{activeUsage.application.imageCount} 张</strong>
                         </div>
                         <div className={styles.usageMetric}>
-                          <span>占用空间</span>
-                          <strong>{formatBytes(activeUsage.application.totalBytes)}</strong>
+                          <span className={phaseStyles.usageMetricLabelRow}>
+                            <span>占用空间</span>
+                            <span className={phaseStyles.usageScopeChip}>含原图与缩略图</span>
+                          </span>
+                          <strong className={phaseStyles.usageMetricVal}>{formatBytes(activeUsage.application.totalBytes)}</strong>
                         </div>
                       </div>
                       <p className={styles.usageFootNote}>
-                        只算本应用在这个桶里还没过期的图片。
+                        含原图与缩略图 · 作品数按原图计数；仅统计本应用在这个桶里未过期的作品，便于直接对照右侧 Cloudflare 文件大小。
                       </p>
                     </div>
 
@@ -968,19 +975,19 @@ export function AdminStorageModule({
                           <div className={styles.usageMetricThree}>
                             <div className={styles.usageMetric}>
                               <span>文件大小</span>
-                              <strong>{formatBytes(effectiveCloudflare.payloadBytes)}</strong>
+                              <strong className={phaseStyles.usageMetricVal}>{formatBytes(effectiveCloudflare.payloadBytes)}</strong>
                             </div>
                             <div className={`${styles.usageMetric} ${styles.usageMetricMuted}`}>
                               <span>元数据</span>
-                              <strong>{formatBytes(effectiveCloudflare.metadataBytes)}</strong>
+                              <strong className={phaseStyles.usageMetricVal}>{formatBytes(effectiveCloudflare.metadataBytes)}</strong>
                             </div>
                             <div className={`${styles.usageMetric} ${styles.usageMetricMuted}`}>
                               <span>对象数</span>
-                              <strong>{effectiveCloudflare.objectCount} 个</strong>
+                              <strong className={phaseStyles.usageMetricVal}>{effectiveCloudflare.objectCount} 个</strong>
                             </div>
                           </div>
                           <p className={styles.usageFootNote}>
-                            采样时间：{formatLocalDateTime(effectiveCloudflare.sampledAt, true)}（对比图片大小看“文件大小”，受统计延迟或其他文件影响可能有差异）。
+                            采样时间：{formatLocalDateTime(effectiveCloudflare.sampledAt, true)}（对比空间看「文件大小」；因原图与缩略图分开存储，对象数可能约为作品数的 1–2 倍，受统计延迟或其他文件影响可能有差异）。
                           </p>
                         </>
                       ) : (

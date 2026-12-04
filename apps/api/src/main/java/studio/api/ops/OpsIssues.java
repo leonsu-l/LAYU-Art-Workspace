@@ -31,6 +31,7 @@ import java.util.regex.Pattern;
 public class OpsIssues {
     public enum Kind {
         GENERATION_FAILED("生成任务未完成，可能已经产生上游费用。", "检查渠道及任务状态，确认费用后再手动重试。"),
+        THUMBNAIL_FAILED("缩略图生成或保存失败，图库将显示原图。", "检查 WebP 编码工具、资源限制及存储可用性。"),
         R2_FALLBACK("对象存储不可用，已尝试使用备用存储。", "检查对象存储配置和可用性，确认备用存储容量。"),
         IMAGE_WRITE_FAILED("生成图片未能完整保存。", "检查存储空间、权限和连接，确认费用后再手动重试。"),
         IMAGE_READ_FAILED("已保存图片暂时无法读取。", "检查存储连接、权限和文件完整性。"),
@@ -78,6 +79,15 @@ public class OpsIssues {
         } catch (RuntimeException ignored) {
             // Deliberately do not log exception messages: they can contain SQL or sensitive data.
         }
+    }
+
+    /** Written in the task transaction. The image ID identifies a single receipt event. */
+    public void thumbnailFailure(String imageId, String taskId, String owner, String channel, String bucket) {
+        long now = System.currentTimeMillis();
+        String key = fingerprint(Kind.THUMBNAIL_FAILED, imageId, null, null, null, "STORAGE");
+        db.update("INSERT INTO admin_issues(id,fingerprint,kind,task_id,owner_id,channel_id,bucket_id,error_code,status,occurrences,first_seen,last_seen) " +
+                        "SELECT ?,?,'THUMBNAIL_FAILED',?,?,?,?,'STORAGE','open',1,?,? WHERE NOT EXISTS (SELECT 1 FROM admin_issues WHERE fingerprint=?)",
+                imageId, key, safeId(taskId), safeId(owner), safeId(channel), safeId(bucket), now, now, key);
     }
 
     public Page list(int page, int size, String status) {

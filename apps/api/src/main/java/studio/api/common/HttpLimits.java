@@ -30,7 +30,7 @@ public class HttpLimits extends OncePerRequestFilter {
     @Override protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain) throws ServletException, IOException {
         response.setHeader("X-Content-Type-Options", "nosniff");
         response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
-        response.setHeader("Cache-Control", "no-store");
+        response.setHeader("Cache-Control", request.getRequestURI().startsWith("/api/images/") ? "private, no-store" : "no-store");
         if (!request.getRequestURI().startsWith("/api/")) { chain.doFilter(request, response); return; }
         try {
             if ("cross-site".equals(request.getHeader("Sec-Fetch-Site"))) throw new ApiException("AUTH", "不允许跨站调用。", 403, false);

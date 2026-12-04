@@ -30,7 +30,6 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Locale;
 import java.util.Map;
-import java.util.regex.Pattern;
 
 @Component
 public class R2Client {
@@ -38,7 +37,7 @@ public class R2Client {
     private static final Duration TIMEOUT = Duration.ofSeconds(60);
     private static final Duration ANALYTICS_TIMEOUT = Duration.ofSeconds(10);
     private static final URI GRAPHQL = URI.create("https://api.cloudflare.com/client/v4/graphql");
-    private static final Pattern FILENAME = Pattern.compile("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\.(png|jpg|gif|webp)");
+
     private static final String QUERY = """
             query R2Storage($accountTag: string!, $bucketName: string, $startDate: Time, $endDate: Time) {
               viewer { accounts(filter: {accountTag: $accountTag}) {
@@ -156,7 +155,7 @@ public class R2Client {
     }
     private static Usage status(String status) { return new Usage(status, null, null, null, null); }
     private static String key(String filename) {
-        if (filename == null || !FILENAME.matcher(filename).matches()) throw ApiException.validation("图片路径无效。");
+        if (!ImageFilename.valid(filename)) throw ApiException.validation("图片路径无效。");
         return "layu/images/" + filename;
     }
     private static void validate(R2Bucket bucket) {

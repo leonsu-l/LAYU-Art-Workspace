@@ -24,6 +24,8 @@ spring:
   flyway:
     enabled: true
 studio:
+  thumbnail:
+    cwebp-path: ${STUDIO_CWEBP_PATH:cwebp}
   data-dir: ${DATA_DIR:./data-java}
   encryption-key: ${ENCRYPTION_KEY:}
   provider-timeout-seconds: ${PROVIDER_TIMEOUT_SECONDS:600}
