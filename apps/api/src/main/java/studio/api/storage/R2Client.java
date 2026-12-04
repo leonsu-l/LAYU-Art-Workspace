@@ -73,16 +73,30 @@ public class R2Client {
     }
 
     public byte[] read(R2Bucket bucket, String filename) {
+        return get(bucket, filename, MAX_IMAGE_BYTES + 1, false);
+    }
+
+    public byte[] readPrefix(R2Bucket bucket, String filename, int length) {
+        return get(bucket, filename, length, true);
+    }
+
+    private byte[] get(R2Bucket bucket, String filename, int length, boolean prefix) {
         String key = key(filename);
         try (S3Client client = client(bucket)) {
             // The synchronous transformer runs within the SDK apiCallTimeout and closes on all paths.
-            return client.getObject(b -> b.bucket(bucket.bucketName()).key(key), (response, stream) -> {
-                if (response.contentLength() != null && response.contentLength() > MAX_IMAGE_BYTES) throw storageFailure();
-                byte[] bytes = stream.readNBytes(MAX_IMAGE_BYTES + 1);
-                if (bytes.length > MAX_IMAGE_BYTES) throw storageFailure();
+            return client.getObject(b -> {
+                b.bucket(bucket.bucketName()).key(key);
+                if (prefix) b.range("bytes=0-" + (length - 1));
+            }, (response, stream) -> {
+                if (!prefix && response.contentLength() != null && response.contentLength() > MAX_IMAGE_BYTES) throw storageFailure();
+                byte[] bytes = stream.readNBytes(length);
+                if (!prefix && bytes.length > MAX_IMAGE_BYTES) throw storageFailure();
                 return bytes;
             });
         } catch (S3Exception exception) {
+            // A range beginning at byte zero is unsatisfiable on an empty original.
+            if (prefix && exception.statusCode() == 416 && exception.awsErrorDetails() != null
+                    && "InvalidRange".equals(exception.awsErrorDetails().errorCode())) return new byte[0];
             if (exception.statusCode() == 404 && exception.awsErrorDetails() != null
                     && "NoSuchKey".equals(exception.awsErrorDetails().errorCode())) throw ApiException.notFound();
             throw storageFailure(exception);

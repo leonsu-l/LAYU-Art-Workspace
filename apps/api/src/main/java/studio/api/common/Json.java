@@ -4,7 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.stereotype.Component;
-import java.nio.charset.StandardCharsets;
+import java.io.OutputStream;
+import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.TreeMap;
@@ -26,8 +27,9 @@ public class Json {
     public ObjectNode object(String value) { return read(value, ObjectNode.class); }
     public String hash(Object value) {
         try {
-            byte[] bytes = mapper.writeValueAsBytes(canonical(mapper.valueToTree(value)));
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+            var digest = MessageDigest.getInstance("SHA-256");
+            mapper.writeValue(new DigestOutputStream(OutputStream.nullOutputStream(), digest), canonical(mapper.valueToTree(value)));
+            return HexFormat.of().formatHex(digest.digest());
         } catch (Exception e) { throw new IllegalStateException("Cannot fingerprint request", e); }
     }
     private JsonNode canonical(JsonNode node) {

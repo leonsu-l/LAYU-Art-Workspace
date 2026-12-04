@@ -50,7 +50,7 @@ export function DesignLabApp() {
   const [activePage, setActivePage] = useState<LabPageRoute>('workbench')
   const [pageTransition, setPageTransition] = useState<LabPageTransition | null>(null)
   const [theme, setTheme] = useState<'dark' | 'light'>('light')
-  const [scenario, setScenario] = useState<LabScenario>('succeeded')
+  const [scenario, setScenario] = useState<LabScenario>('worktree-branch')
   const [galleryScenario, setGalleryScenario] = useState<LabGalleryScenario>('mixed')
   const [adminTab, setAdminTab] = useState<LabAdminTab>('storage')
   const [loadMode, setLoadMode] = useState<LabLoadMode>('ready')
@@ -95,7 +95,7 @@ export function DesignLabApp() {
     if (activePage === 'workbench') {
       setScenario('loading')
       loadDemoTimerRef.current = window.setTimeout(() => {
-        setScenario('succeeded')
+        setScenario('worktree-branch')
       }, 1200)
     } else {
       setLoadMode('loading')
@@ -256,6 +256,12 @@ export function DesignLabApp() {
                   title: '自动高质量低占用缩略图与 Lightbox 原图渐进预览',
                   problem: '图库网格、任务胶卷与工作台主画布直接加载数 MB 原图导致流量大、加载慢，而点开大图又不能出现黑屏或尺寸失真。',
                   solution: '默认列表与主画布仅拉取 WebP 缩略图并依据后端元数据精确呈现真实原图宽高与 OpenAI 尺寸告警；全屏 Lightbox 以缩略图无缝首帧占位并渐进淡入原图（兼容动图直出、存量旧图回退与失败重试）；管理后台补充 THUMBNAIL_FAILED 日志与 R2 含缩略图口径。',
+                },
+                {
+                  id: '09',
+                  title: '图库参考图混排、默认延续、工作树分支预览与画布增占比',
+                  problem: '多轮改图需重复下载再上传参考图；多图平铺占满画布且缺乏清晰的派生树脉络；主画布外围留白过大。',
+                  solution: '左侧参考图区升级「从图库添加」多选弹层（屏蔽 GIF 并实时校验协议配额）与「默认选用上一次生成的图片」开关；右侧收紧留白并改 4 图为单帧翻页；新增智能收折的右侧分支轨与一键展开的 2D 全局工作树画布（含 deleted 幽灵占位、显影中节点、在途续期保护与整树续期），移动端收进顶栏抽屉。',
                 },
               ].map((item) => (
                 <article key={item.id} className={styles.auditCard}>
@@ -609,8 +615,10 @@ export function DesignLabApp() {
                   <div className={styles.protoGroup}>
                     {(
                       [
-                        { id: 'succeeded', label: '单图完成' },
-                        { id: 'multi', label: '2×2 多图' },
+                        { id: 'worktree-branch', label: '多分支工作树' },
+                        { id: 'isolated', label: '孤立单节点' },
+                        { id: 'multi', label: '4 图翻页工作台' },
+                        { id: 'in-flight-hold', label: '在途续期保护态' },
                         { id: 'generating', label: '显影队列中' },
                         { id: 'loading', label: '骨架加载中' },
                         { id: 'empty', label: '空态引导' },
@@ -913,6 +921,15 @@ export function DesignLabApp() {
                   body: (
                     <>
                       工作台主画布、底部任务胶卷与云端图库网格默认加载 <code>thumbnailUrl ?? url</code>，并由后端原图宽高元数据精确呈现尺寸及 OpenAI 尺寸告警；点击主画布或图库卡片开启全屏 <code>ProgressiveLightbox</code>，首帧瞬时复用缩略图占位，后台按需加载并交叉淡入清晰原图（支持慢网态、失败保留缩略图重试、GIF 动图直出与存量旧图无感回退）；管理后台补充 <code>THUMBNAIL_FAILED</code> 日志及 R2 含缩略图用量口径。
+                    </>
+                  ),
+                },
+                {
+                  code: 'D11',
+                  title: '图库参考图混排、默认延续、工作树分支与画布翻页增占比',
+                  body: (
+                    <>
+                      工作台左侧支持 <code>从图库添加</code>（<code>LabGalleryRefPicker</code> 多选序号、禁用 GIF、协议配额条）与 <code>上传本地图</code> 有序混排，并引入 <strong>默认选用上一次生成的图片</strong> M3 开关（显式标注主分支父节点与附加引用，尊重手动移除）；右侧收紧顶栏与留白将多图改为单张大图翻页（同步自动参考帧与 Lightbox 起始帧），并配套自动收折的 <code>LabWorktreeRail</code> 与可拖拽缩放的 2D <code>LabWorktreeCanvas</code>（支持 <code>deleted</code> 幽灵占位、显影中生长节点、在途续期保护与整树续期）。
                     </>
                   ),
                 },

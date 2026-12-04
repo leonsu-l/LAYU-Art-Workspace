@@ -335,7 +335,7 @@ export function LabGalleryView({
                   }}
                   type="button"
                   rippleTone="light"
-                  className={`${styles.galleryThumbBtn} ${previewKey === item.key ? styles.galleryThumbHidden : ''}`}
+                  className={styles.galleryThumbBtn}
                   onClick={() => openPreview(item)}
                 >
                   <ShimmerImage

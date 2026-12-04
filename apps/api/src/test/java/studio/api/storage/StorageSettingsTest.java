@@ -50,7 +50,8 @@ class StorageSettingsTest {
         legacy.update("INSERT INTO images(id,task_id,owner_id,url,bytes,image_json) VALUES('img','old','user','/api/images/old.png',42,'{}')");
         legacy.update("INSERT INTO file_deletions(url) VALUES('/api/images/deleted.png')");
         org.flywaydb.core.Flyway.configure().dataSource(source).load().migrate();
-        assertEquals(1, legacy.queryForObject("SELECT COUNT(*) FROM images i JOIN tasks t ON i.task_id=t.id WHERE i.bytes=42 AND i.bucket_id IS NULL AND t.expires_at IS NULL", Integer.class));
+        assertEquals(1, legacy.queryForObject("SELECT COUNT(*) FROM images i JOIN worktree_nodes n ON n.live_task_id=i.task_id " +
+                "JOIN worktrees w ON w.id=n.tree_id WHERE i.bytes=42 AND i.bucket_id IS NULL AND w.retention_state='permanent'", Integer.class));
         assertEquals(1, legacy.queryForObject("SELECT COUNT(*) FROM file_deletions WHERE url='/api/images/deleted.png' AND bucket_id IS NULL AND NOT staged AND not_before=0", Integer.class));
     }
 
@@ -98,7 +99,11 @@ class StorageSettingsTest {
         db.update("INSERT INTO tasks(id,owner_id,status,request_hash,task_json,created_at,updated_at,write_bucket_id) VALUES('pending','u','running','h','{}','now','now',?)", b.id());
         assertEquals(409, assertThrows(ApiException.class, () -> settings.delete(b.id())).status());
         db.update("UPDATE tasks SET write_bucket_id=NULL WHERE id='pending'");
-        db.update("INSERT INTO tasks(id,owner_id,status,request_hash,task_json,created_at,updated_at,expires_at) VALUES('expired','u','succeeded','h','{}','now','now',?)", System.currentTimeMillis() - 1000);
+        db.update("INSERT INTO tasks(id,owner_id,status,request_hash,task_json,created_at,updated_at) VALUES('expired','u','succeeded','h','{}','now','now')");
+        db.update("INSERT INTO worktrees(id,owner_id,retention_state,expires_at,created_at,updated_at) VALUES " +
+                "('pending','u','pending',NULL,'now','now'),('expired','u','finite',0,'now','now')");
+        db.update("INSERT INTO worktree_nodes(node_id,tree_id,owner_id,live_task_id,created_seq,created_at) " +
+                "SELECT id,id,owner_id,id,sequence_no,created_at FROM tasks");
         db.update("INSERT INTO images(id,task_id,owner_id,url,bytes,image_json,bucket_id) VALUES('a','pending','u','/a',12,'{}',?),('b','expired','u','/b',100,'{}',?)", b.id(), b.id());
         db.update("UPDATE images SET thumbnail_url='/a.thumb.webp',thumbnail_bytes=5 WHERE id='a'");
         assertEquals(new StorageSettings.ApplicationUsage(1, 17), settings.applicationUsage(b.id()));

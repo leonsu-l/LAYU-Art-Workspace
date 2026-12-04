@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "project": "NanoBanana Studio",
-  "activeTask": "阶段一：自动高质量低占用缩略图 Design Lab 原型（待用户审核）",
-  "currentFocus": "phase1-thumbnails-lab-review",
+  "activeTask": "阶段二：图库参考图、默认延续、工作树分支预览与画布翻页增占比 Design Lab 原型（待用户审核）",
+  "currentFocus": "phase2-worktree-and-gallery-refs-lab-review",
   "designDirection": {
     "summary": "Selected Direction A (Cobalt Studio): authentic Material 3 Expressive across all 5 application pages with 5-level cool slate tonal surfaces (zero 1px border cages), Cobalt Primary + Muted Blue Secondary Container + Warm Amber Tertiary Container, connected button groups with overshoot-safe shape morphing, M3 Split CTA, radial ripples, tonal filled StudioSelect, and Cobalt-tinted M3 Expressive Shimmer Skeleton Loading.",
     "tokenFiles": [
@@ -123,6 +123,38 @@
       "status": "experimental",
       "location": "apps/web/src/design-lab/components/LabPhase1.module.css",
       "notes": "Scoped styles for progressive lightbox HUD pills, workbench artwork hover affordance, GIF badges, THUMBNAIL_FAILED issue tone, and R2 accounting chips."
+    },
+    {
+      "id": "lab-gallery-ref-picker",
+      "name": "Phase 2 Gallery Reference Picker Modal & Mobile Sheet",
+      "kind": "component",
+      "status": "experimental",
+      "location": "apps/web/src/design-lab/components/LabGalleryRefPicker.tsx",
+      "notes": "Multi-select server gallery picker with ordered selection badges, search filter, GIF disabled guard, and live provider count/byte budget meter."
+    },
+    {
+      "id": "lab-worktree-rail",
+      "name": "Phase 2 Collapsible Right Branch Rail & Mobile Worktree Sheet",
+      "kind": "component",
+      "status": "experimental",
+      "location": "apps/web/src/design-lab/components/LabWorktreeRail.tsx",
+      "notes": "Auto-collapses on isolated single nodes, auto-expands on branched trees, shows unified tree retention/in-flight hold badges, developing nodes, deleted ghost placeholders, and quick Lightbox zoom."
+    },
+    {
+      "id": "lab-worktree-canvas",
+      "name": "Phase 2 Global 2D Worktree Graph Canvas",
+      "kind": "component",
+      "status": "experimental",
+      "location": "apps/web/src/design-lab/components/LabWorktreeCanvas.tsx",
+      "notes": "Interactive pan/zoom/fit-view 2D DAG with cubic Bezier SVG connectors, edge origin labels, deleted placeholders, developing nodes, and floating inspector bar."
+    },
+    {
+      "id": "lab-phase2-styles",
+      "name": "Phase 2 Design Lab Scoped CSS Module",
+      "kind": "style",
+      "status": "experimental",
+      "location": "apps/web/src/design-lab/components/LabPhase2.module.css",
+      "notes": "Scoped M3 Expressive styles for maximized hero canvas, multi-image paging controls, auto-continue switch, mixed reference list, branch rail, 2D worktree graph, and mobile sheets."
     }
   ],
   "experiments": [
@@ -163,14 +195,16 @@
     "dec-008-unified-m3-ripple-button-reuse",
     "dec-009-image-retention-storage-and-issues",
     "dec-010-production-integration",
-    "dec-011-phase1-thumbnails-and-progressive-lightbox"
+    "dec-011-phase1-thumbnails-and-progressive-lightbox",
+    "dec-012-phase2-gallery-refs-and-worktree-workbench"
   ],
   "openQuestions": [
-    "确认工作台主画布悬停放大提示、Caption 缩略预览标注与 OpenAI 尺寸告警视觉层级",
-    "确认全屏 Lightbox 渐进加载胶囊在正常、慢网、失败降级重试及手机 390px 下的交互细节",
-    "确认站点管理问题日志 THUMBNAIL_FAILED 标签色系及存储管理含缩略图口径文案"
+    "确认右侧主画布收紧留白后的画面占比、4 图翻页操作与左侧自动参考帧同步体验",
+    "确认图库参考图弹窗的 GIF 禁用提示、序号多选与主分支父节点/附加引用混排标识",
+    "确认右侧分支轨自动收折节奏、deleted 幽灵占位视觉与 2D 全局工作树平移缩放交互",
+    "确认移动端 390px 顶栏工作树抽屉与图库底抽屉布局无溢出、操作顺手"
   ],
-  "nextSuggestedAction": "用户在 /design-lab.html 审核阶段一（缩略图）原型通过后，合入 main 并执行前端生产页面集成。",
+  "nextSuggestedAction": "用户在 /design-lab.html 审核阶段二（图库参考图、默认延续、工作树分支预览与画布翻页）原型通过后，合入 main 并执行前端生产页面集成。",
   "updatedAt": "2026-12-04",
   "productionIntegration": {
     "branch": "feat/image-storage-ui-integration",

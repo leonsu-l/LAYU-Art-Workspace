@@ -1,5 +1,6 @@
 package studio.api.storage;
 
+import studio.api.task.Worktrees;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -127,8 +128,8 @@ public class StorageSettings {
 
     public ApplicationUsage applicationUsage(String id) {
         stored(id);
-        return db.queryForObject("SELECT COUNT(*),COALESCE(SUM(i.bytes + COALESCE(i.thumbnail_bytes,0)),0) FROM images i JOIN tasks t ON t.id=i.task_id " +
-                "WHERE i.bucket_id=? AND (t.expires_at IS NULL OR t.expires_at>?)",
+        return db.queryForObject("SELECT COUNT(*),COALESCE(SUM(i.bytes + COALESCE(i.thumbnail_bytes,0)),0) FROM images i " +
+                Worktrees.IMAGE_TREE + "WHERE i.bucket_id=? AND " + Worktrees.VISIBLE,
                 (rs, row) -> new ApplicationUsage(rs.getLong(1), rs.getLong(2)), id, System.currentTimeMillis());
     }
 

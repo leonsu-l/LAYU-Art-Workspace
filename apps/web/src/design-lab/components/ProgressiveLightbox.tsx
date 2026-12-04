@@ -9,12 +9,7 @@ import { createPortal } from 'react-dom'
 import { Icon } from '../../components/Icon'
 import { LabIcon } from '../../studio/LabIcon'
 import { RippleButton } from '../../studio/Ripple'
-import {
-  buildContainerMorphKeyframes,
-  isRectMostlyInViewport,
-  measureContainImageRect,
-  type RectLike,
-} from '../../studio/lightboxTransition'
+import { Phase2Icon } from './LabPhase2Icons'
 import type { LabOriginalLoadMode } from '../mockData'
 import { formatBytes } from '../utils/retentionFormat'
 import pagesStyles from '../../studio/Pages.module.css'
@@ -64,7 +59,6 @@ export function ProgressiveLightbox<T extends ProgressiveLightboxItem>({
   openSeq,
   overlayId,
   originalLoadMode,
-  getOriginElement,
   onStep,
   onClose,
   onDownload,
@@ -76,7 +70,7 @@ export function ProgressiveLightbox<T extends ProgressiveLightboxItem>({
   openSeq: number
   overlayId: string
   originalLoadMode: LabOriginalLoadMode
-  getOriginElement: (key: string) => HTMLElement | null
+  getOriginElement?: (key: string) => HTMLElement | null
   onStep: (nextItem: T, delta: -1 | 1) => void
   onClose: () => void
   onDownload: (item: T) => void
@@ -108,21 +102,15 @@ export function ProgressiveLightbox<T extends ProgressiveLightboxItem>({
     h: number
   } | null>(null)
 
-  const backdropRef = useRef<HTMLDivElement | null>(null)
+  const scrimRef = useRef<HTMLDivElement | null>(null)
   const surfaceRef = useRef<HTMLDivElement | null>(null)
   const frameRef = useRef<HTMLDivElement | null>(null)
-  const imgRef = useRef<HTMLImageElement | null>(null)
-  const topHudRef = useRef<HTMLDivElement | null>(null)
-  const bottomHudRef = useRef<HTMLDivElement | null>(null)
 
-  const launchOriginRef = useRef<{ key: string; rect: RectLike } | null>(null)
   const lastLaunchSeqRef = useRef(0)
   const lastActiveKeyRef = useRef<string | null>(null)
-  const stepDirectionRef = useRef<-1 | 1>(1)
   const isClosingRef = useRef(false)
   const closeSessionRef = useRef(0)
   const openAnimsRef = useRef<Animation[]>([])
-  const openHudAnimsRef = useRef<Animation[]>([])
   const stepAnimsRef = useRef<Animation[]>([])
   const closeAnimsRef = useRef<Animation[]>([])
   const closeTimerRef = useRef<number | null>(null)
@@ -186,7 +174,6 @@ export function ProgressiveLightbox<T extends ProgressiveLightboxItem>({
         closeTimerRef.current = null
       }
       openAnimsRef.current = []
-      openHudAnimsRef.current = []
       stepAnimsRef.current = []
       isClosingRef.current = false
       setClosingSeq(null)
@@ -203,17 +190,9 @@ export function ProgressiveLightbox<T extends ProgressiveLightboxItem>({
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
-    const backdropEl = backdropRef.current
-    const surfaceEl = surfaceRef.current
-    const imgEl = imgRef.current
+    const scrimEl = scrimRef.current
 
-    if (
-      reducedMotion ||
-      !backdropEl ||
-      !surfaceEl ||
-      !imgEl ||
-      typeof surfaceEl.animate !== 'function'
-    ) {
+    if (reducedMotion || !scrimEl || typeof scrimEl.animate !== 'function') {
       finalizeClose(sessionId)
       return
     }
@@ -221,143 +200,31 @@ export function ProgressiveLightbox<T extends ProgressiveLightboxItem>({
     isClosingRef.current = true
     setClosingSeq(openSeq)
 
-    const topHudOpacity = topHudRef.current
-      ? Number(window.getComputedStyle(topHudRef.current).opacity)
-      : 1
-    const bottomHudOpacity = bottomHudRef.current
-      ? Number(window.getComputedStyle(bottomHudRef.current).opacity)
-      : 1
-    cancelAnimations(openHudAnimsRef.current)
+    const currentOpacity = Number(window.getComputedStyle(scrimEl).opacity)
+    cancelAnimations(openAnimsRef.current)
     cancelAnimations(stepAnimsRef.current)
-    openHudAnimsRef.current = []
+    openAnimsRef.current = []
     stepAnimsRef.current = []
 
-    const hudCloseAnims: Animation[] = []
-    if (topHudRef.current) {
-      hudCloseAnims.push(
-        topHudRef.current.animate(
-          [
-            { opacity: Number.isFinite(topHudOpacity) ? topHudOpacity : 1, transform: 'translate3d(0, 0, 0)' },
-            { opacity: 0, transform: 'translate3d(0, -6px, 0)' },
-          ],
-          { duration: 85, easing: 'cubic-bezier(0.4, 0, 1, 1)', fill: 'forwards' },
-        ),
-      )
-    }
-    if (bottomHudRef.current) {
-      hudCloseAnims.push(
-        bottomHudRef.current.animate(
-          [
-            { opacity: Number.isFinite(bottomHudOpacity) ? bottomHudOpacity : 1, transform: 'translate3d(-50%, 0, 0)' },
-            { opacity: 0, transform: 'translate3d(-50%, 8px, 0)' },
-          ],
-          { duration: 85, easing: 'cubic-bezier(0.4, 0, 1, 1)', fill: 'forwards' },
-        ),
-      )
-    }
-
-    const [surfaceOpenAnim, imgOpenAnim, scrimOpenAnim] = openAnimsRef.current
-    if (
-      surfaceOpenAnim?.playState === 'running' &&
-      activeItem.key === launchOriginRef.current?.key
-    ) {
-      for (const anim of [surfaceOpenAnim, imgOpenAnim, scrimOpenAnim]) {
-        if (!anim) continue
-        anim.effect?.updateTiming({ fill: 'both' })
-        anim.reverse()
-      }
-      closeAnimsRef.current = [
-        surfaceOpenAnim,
-        ...(imgOpenAnim ? [imgOpenAnim] : []),
-        ...(scrimOpenAnim ? [scrimOpenAnim] : []),
-        ...hudCloseAnims,
-      ]
-      const reverseMs = Number(surfaceOpenAnim.currentTime ?? 180)
-      closeTimerRef.current = window.setTimeout(
-        () => finalizeClose(sessionId),
-        Math.max(120, reverseMs + 70),
-      )
-      surfaceOpenAnim.finished.then(
-        () => finalizeClose(sessionId),
-        () => {},
-      )
-      return
-    }
-
-    cancelAnimations(openAnimsRef.current)
-    openAnimsRef.current = []
-
-    const destThumbEl = getOriginElement(activeItem.key)
-    let destRect: RectLike | null = destThumbEl ? destThumbEl.getBoundingClientRect() : null
-    if (destThumbEl && destRect && !isRectMostlyInViewport(destRect)) {
-      destThumbEl.scrollIntoView({ block: 'center', behavior: 'instant' })
-      destRect = destThumbEl.getBoundingClientRect()
-    }
-
-    const surfaceRect = surfaceEl.getBoundingClientRect()
-    const dimsStr = formatDimensions(activeItem.width, activeItem.height) ?? ''
-    const imgRect = measureContainImageRect(surfaceRect, imgEl, dimsStr)
-
-    if (destRect && destRect.width > 0 && isRectMostlyInViewport(destRect)) {
-      const closeKeyframes = buildContainerMorphKeyframes(destRect, surfaceRect, imgRect, 'close', 14)
-      surfaceEl.style.transformOrigin = '0 0'
-      const surfaceCloseAnim = surfaceEl.animate(closeKeyframes, {
-        duration: 260,
-        easing: 'linear',
-        fill: 'forwards',
-      })
-      const imgCloseAnim = imgEl.animate(
-        [
-          { borderRadius: '16px' },
-          { borderRadius: '0px', offset: 0.7 },
-          { borderRadius: '0px' },
-        ],
-        {
-          duration: 260,
-          easing: 'cubic-bezier(0.24, 0.08, 0.18, 1)',
-          fill: 'forwards',
-        },
-      )
-      const backdropCloseAnim = backdropEl.animate([{ opacity: 1 }, { opacity: 0 }], {
-        duration: 220,
-        delay: 20,
-        easing: 'cubic-bezier(0.32, 0, 0.2, 1)',
-        fill: 'forwards',
-      })
-      closeAnimsRef.current = [surfaceCloseAnim, imgCloseAnim, backdropCloseAnim, ...hudCloseAnims]
-      closeTimerRef.current = window.setTimeout(() => finalizeClose(sessionId), 360)
-      surfaceCloseAnim.finished.then(
-        () => finalizeClose(sessionId),
-        () => {},
-      )
-    } else {
-      surfaceEl.style.transformOrigin = ''
-      const surfaceCloseAnim = surfaceEl.animate(
-        [
-          { transform: 'scale(1)', opacity: 1 },
-          { transform: 'scale(0.9)', opacity: 0 },
-        ],
-        { duration: 170, easing: 'cubic-bezier(0.3, 0, 1, 1)', fill: 'forwards' },
-      )
-      const backdropCloseAnim = backdropEl.animate([{ opacity: 1 }, { opacity: 0 }], {
-        duration: 170,
-        easing: 'ease-out',
-        fill: 'forwards',
-      })
-      closeAnimsRef.current = [surfaceCloseAnim, backdropCloseAnim, ...hudCloseAnims]
-      closeTimerRef.current = window.setTimeout(() => finalizeClose(sessionId), 240)
-      surfaceCloseAnim.finished.then(
-        () => finalizeClose(sessionId),
-        () => {},
-      )
-    }
-  }, [activeItem, finalizeClose, getOriginElement, openSeq])
+    const fadeOutAnim = scrimEl.animate(
+      [
+        { opacity: Number.isFinite(currentOpacity) ? currentOpacity : 1 },
+        { opacity: 0 },
+      ],
+      { duration: 110, easing: 'ease-in', fill: 'forwards' },
+    )
+    closeAnimsRef.current = [fadeOutAnim]
+    closeTimerRef.current = window.setTimeout(() => finalizeClose(sessionId), 160)
+    fadeOutAnim.finished.then(
+      () => finalizeClose(sessionId),
+      () => {},
+    )
+  }, [activeItem, finalizeClose, openSeq])
 
   const stepPreview = useCallback(
     (delta: -1 | 1) => {
       if (activeIndex < 0 || items.length <= 1 || isClosingRef.current) return
       const next = items[(activeIndex + delta + items.length) % items.length]
-      stepDirectionRef.current = delta
       setExpandedPromptId(null)
       onStep(next, delta)
     },
@@ -367,11 +234,9 @@ export function ProgressiveLightbox<T extends ProgressiveLightboxItem>({
   useLayoutEffect(() => {
     if (!activeItem) {
       cancelAnimations(openAnimsRef.current)
-      cancelAnimations(openHudAnimsRef.current)
       cancelAnimations(stepAnimsRef.current)
       cancelAnimations(closeAnimsRef.current)
       openAnimsRef.current = []
-      openHudAnimsRef.current = []
       stepAnimsRef.current = []
       closeAnimsRef.current = []
       lastActiveKeyRef.current = null
@@ -387,29 +252,19 @@ export function ProgressiveLightbox<T extends ProgressiveLightboxItem>({
       return
     }
 
-    const backdropEl = backdropRef.current
-    const surfaceEl = surfaceRef.current
-    const imgEl = imgRef.current
+    const scrimEl = scrimRef.current
     const frameEl = frameRef.current
-    if (!backdropEl || !surfaceEl || !imgEl || typeof surfaceEl.animate !== 'function') return
+    if (!scrimEl || typeof scrimEl.animate !== 'function') return
 
     const isFreshLaunch = openSeq !== lastLaunchSeqRef.current
     if (!isFreshLaunch) {
       if (lastActiveKeyRef.current !== activeItem.key) {
         lastActiveKeyRef.current = activeItem.key
-        cancelAnimations(openAnimsRef.current)
         cancelAnimations(stepAnimsRef.current)
-        openAnimsRef.current = []
-        surfaceEl.style.transformOrigin = ''
-        const dir = stepDirectionRef.current
-        const targetEl = frameEl ?? imgEl
-        if (typeof targetEl.animate === 'function') {
-          const stepAnim = targetEl.animate(
-            [
-              { opacity: 0.65, transform: `translate3d(${dir * 22}px, 0, 0) scale(0.985)` },
-              { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' },
-            ],
-            { duration: 150, easing: 'cubic-bezier(0.2, 0, 0, 1)', fill: 'none' },
+        if (frameEl && typeof frameEl.animate === 'function') {
+          const stepAnim = frameEl.animate(
+            [{ opacity: 0.72 }, { opacity: 1 }],
+            { duration: 110, easing: 'ease-out', fill: 'none' },
           )
           stepAnimsRef.current = [stepAnim]
         }
@@ -428,109 +283,23 @@ export function ProgressiveLightbox<T extends ProgressiveLightboxItem>({
 
     cancelAnimations(closeAnimsRef.current)
     cancelAnimations(openAnimsRef.current)
-    cancelAnimations(openHudAnimsRef.current)
     cancelAnimations(stepAnimsRef.current)
     closeAnimsRef.current = []
     openAnimsRef.current = []
-    openHudAnimsRef.current = []
     stepAnimsRef.current = []
 
-    const originEl = getOriginElement(activeItem.key)
-    const origin = originEl ? originEl.getBoundingClientRect() : null
-    launchOriginRef.current = origin ? { key: activeItem.key, rect: origin } : null
-
-    const surfaceRect = surfaceEl.getBoundingClientRect()
-    const dimsStr = formatDimensions(activeItem.width, activeItem.height) ?? ''
-    const imgRect = measureContainImageRect(surfaceRect, imgEl, dimsStr)
-
-    if (origin && origin.width > 0 && isRectMostlyInViewport(origin)) {
-      const openKeyframes = buildContainerMorphKeyframes(origin, surfaceRect, imgRect, 'open', 14)
-      surfaceEl.style.transformOrigin = '0 0'
-
-      const surfaceAnim = surfaceEl.animate(openKeyframes, {
-        duration: 340,
-        easing: 'linear',
-        fill: 'none',
-      })
-
-      const imgAnim = imgEl.animate(
-        [
-          { borderRadius: '0px' },
-          { borderRadius: '0px', offset: 0.25 },
-          { borderRadius: '16px' },
-        ],
-        {
-          duration: 340,
-          easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
-          fill: 'none',
-        },
-      )
-
-      const backdropAnim = backdropEl.animate([{ opacity: 0 }, { opacity: 1 }], {
-        duration: 210,
-        easing: 'cubic-bezier(0.2, 0, 0, 1)',
-        fill: 'none',
-      })
-
-      openAnimsRef.current = [surfaceAnim, imgAnim, backdropAnim]
-
-      const hudAnims: Animation[] = []
-      if (topHudRef.current) {
-        hudAnims.push(
-          topHudRef.current.animate(
-            [
-              { opacity: 0, transform: 'translate3d(0, -10px, 0)' },
-              { opacity: 1, transform: 'translate3d(0, 0, 0)' },
-            ],
-            {
-              duration: 180,
-              delay: 90,
-              easing: 'cubic-bezier(0.2, 0, 0, 1)',
-              fill: 'backwards',
-            },
-          ),
-        )
-      }
-      if (bottomHudRef.current) {
-        hudAnims.push(
-          bottomHudRef.current.animate(
-            [
-              { opacity: 0, transform: 'translate3d(-50%, 12px, 0)' },
-              { opacity: 1, transform: 'translate3d(-50%, 0, 0)' },
-            ],
-            {
-              duration: 180,
-              delay: 110,
-              easing: 'cubic-bezier(0.2, 0, 0, 1)',
-              fill: 'backwards',
-            },
-          ),
-        )
-      }
-      openHudAnimsRef.current = hudAnims
-    } else {
-      surfaceEl.style.transformOrigin = ''
-      const surfaceAnim = surfaceEl.animate(
-        [
-          { transform: 'scale(0.92)', opacity: 0 },
-          { transform: 'scale(1)', opacity: 1 },
-        ],
-        { duration: 210, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', fill: 'none' },
-      )
-      const backdropAnim = backdropEl.animate([{ opacity: 0 }, { opacity: 1 }], {
-        duration: 190,
-        easing: 'ease-out',
-        fill: 'none',
-      })
-      openAnimsRef.current = [surfaceAnim, backdropAnim]
-    }
-  }, [activeItem, getOriginElement, openSeq])
+    const fadeInAnim = scrimEl.animate([{ opacity: 0 }, { opacity: 1 }], {
+      duration: 140,
+      easing: 'ease-out',
+      fill: 'none',
+    })
+    openAnimsRef.current = [fadeInAnim]
+  }, [activeItem, openSeq])
 
   useEffect(() => {
     return () => {
       if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current)
       cancelAnimations(openAnimsRef.current)
-      cancelAnimations(openHudAnimsRef.current)
       cancelAnimations(stepAnimsRef.current)
       cancelAnimations(closeAnimsRef.current)
     }
@@ -613,12 +382,13 @@ export function ProgressiveLightbox<T extends ProgressiveLightboxItem>({
 
   return createPortal(
     <div
+      ref={scrimRef}
       className={`${pagesStyles.lightboxScrim} ${isClosing ? pagesStyles.lightboxClosing : ''}`}
       role="dialog"
       aria-modal="true"
       aria-label="作品原图预览"
     >
-      <div ref={backdropRef} className={pagesStyles.lightboxBackdrop} aria-hidden="true" />
+      <div className={pagesStyles.lightboxBackdrop} aria-hidden="true" />
       <div
         ref={surfaceRef}
         className={pagesStyles.lightboxSurface}
@@ -640,7 +410,6 @@ export function ProgressiveLightbox<T extends ProgressiveLightboxItem>({
           >
             {/* First-frame instant placeholder (thumbnail when available, otherwise original directly) */}
             <img
-              ref={imgRef}
               className={`${phaseStyles.progressiveBaseImg} ${showSoftBase ? phaseStyles.progressiveBaseSoft : ''}`}
               src={baseSrc}
               alt={activeItem.prompt || '生成的图片'}
@@ -672,7 +441,7 @@ export function ProgressiveLightbox<T extends ProgressiveLightboxItem>({
         </div>
 
         {/* Top Floating Frosted Strip */}
-        <div ref={topHudRef} className={`${pagesStyles.lightboxTopBar} ${phaseStyles.hudTopBarLayout}`}>
+        <div className={`${pagesStyles.lightboxTopBar} ${phaseStyles.hudTopBarLayout}`}>
           <div className={phaseStyles.hudPrimaryRow}>
             <div className={`${pagesStyles.hudGlassPill} ${!hudVisible ? pagesStyles.hudItemHidden : ''}`}>
               <span className={pagesStyles.hudIndexChip}>
@@ -739,29 +508,6 @@ export function ProgressiveLightbox<T extends ProgressiveLightboxItem>({
               inert={!hudVisible}
               className={`${pagesStyles.hudSecondaryGroup} ${!hudVisible ? pagesStyles.hudItemHidden : ''}`}
             >
-              {items.length > 1 ? (
-                <div className={pagesStyles.hudNavGroup}>
-                  <RippleButton
-                    type="button"
-                    className={pagesStyles.hudIconBtn}
-                    onClick={() => stepPreview(-1)}
-                    aria-label="上一张作品"
-                    title="上一张 (←)"
-                  >
-                    <Icon name="arrow-left" size={15} />
-                  </RippleButton>
-                  <RippleButton
-                    type="button"
-                    className={pagesStyles.hudIconBtn}
-                    onClick={() => stepPreview(1)}
-                    aria-label="下一张作品"
-                    title="下一张 (→)"
-                  >
-                    <Icon name="arrow-right" size={15} />
-                  </RippleButton>
-                </div>
-              ) : null}
-
               <RippleButton
                 type="button"
                 className={pagesStyles.hudDownloadBtn}
@@ -795,9 +541,43 @@ export function ProgressiveLightbox<T extends ProgressiveLightboxItem>({
           </div>
         </div>
 
+        {/* Left / Right Vertically Centered Floating Paging Arrows (multi-image only) */}
+        {items.length > 1 ? (
+          <div
+            inert={!hudVisible}
+            className={`${phaseStyles.lightboxSideNav} ${!hudVisible ? phaseStyles.lightboxSideNavHidden : ''}`}
+          >
+            <RippleButton
+              type="button"
+              rippleTone="light"
+              className={`${phaseStyles.lightboxSideArrow} ${phaseStyles.lightboxSideArrowPrev}`}
+              onClick={(e) => {
+                e.stopPropagation()
+                stepPreview(-1)
+              }}
+              aria-label="上一张作品"
+              title="上一张 (←)"
+            >
+              <Phase2Icon name="chevron-left" size={22} />
+            </RippleButton>
+            <RippleButton
+              type="button"
+              rippleTone="light"
+              className={`${phaseStyles.lightboxSideArrow} ${phaseStyles.lightboxSideArrowNext}`}
+              onClick={(e) => {
+                e.stopPropagation()
+                stepPreview(1)
+              }}
+              aria-label="下一张作品"
+              title="下一张 (→)"
+            >
+              <Phase2Icon name="chevron-right" size={22} />
+            </RippleButton>
+          </div>
+        ) : null}
+
         {/* Bottom Compact Frosted Caption Dock */}
         <div
-          ref={bottomHudRef}
           inert={!hudVisible}
           className={`${pagesStyles.lightboxBottomDock} ${!hudVisible ? pagesStyles.hudBottomHidden : ''}`}
         >

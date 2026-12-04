@@ -6,9 +6,7 @@ import org.springframework.stereotype.Component;
 import studio.api.common.ApiException;
 import studio.api.common.Json;
 import java.net.URI;
-import java.util.ArrayList;
-import java.util.Base64;
-import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -33,8 +31,13 @@ public class RequestParser {
 
     public GenerationRequest request(String provider, String model, String baseUrl, String apiKey,
                                      JsonNode parameters, JsonNode prompt, JsonNode references) {
+        var inputs = ReferenceInputs.parse(references);
+        if (!inputs.ids().isEmpty()) throw ApiException.validation("图库参考图需要已登录的图库来源。");
+        var budget = ReferenceInputs.Budget.forProvider(provider);
+        inputs.checkCount(budget);
+        inputs.checkRecorded(budget, Map.of());
         return new GenerationRequest(provider, model, baseUrl, apiKey, parameters(provider, parameters),
-                text(prompt, "提示词", 4000), references(provider, model, references));
+                text(prompt, "提示词", 4000), inputs.resolve(budget, Map.of(), null));
     }
 
     public ObjectNode parameters(String provider, JsonNode source) {
@@ -64,39 +67,6 @@ public class RequestParser {
         return result;
     }
 
-    private List<GenerationRequest.ReferenceImage> references(String provider, String model, JsonNode input) {
-        if (input.isMissingNode() || input.isNull()) return List.of();
-        boolean openai = provider.equals("openai-compatible");
-        int count = openai ? 16 : 14;
-        int maxSingle = (openai ? 20 : 12) * 1024 * 1024;
-        int maxTotal = (openai ? 32 : 12) * 1024 * 1024;
-        if (!input.isArray() || input.size() > count) throw ApiException.validation("参考图数量无效，当前最多 " + count + " 张。");
-        var result = new ArrayList<GenerationRequest.ReferenceImage>();
-        long total = 0;
-        for (JsonNode item : input) {
-            object(item);
-            String name = text(item.path("name"), "参考图名称", 255);
-            String mime = text(item.path("mimeType"), "参考图格式", 40);
-            String data = text(item.path("base64Data"), "参考图内容", (maxSingle + 2) / 3 * 4);
-            if (data.length() % 4 != 0 || !data.matches("[A-Za-z0-9+/]+={0,2}")) throw ApiException.validation("参考图 Base64 无效。");
-            byte[] bytes;
-            try { bytes = Base64.getDecoder().decode(data); }
-            catch (IllegalArgumentException e) { throw ApiException.validation("参考图 Base64 无效。"); }
-            if (!Base64.getEncoder().encodeToString(bytes).equals(data)) throw ApiException.validation("参考图 Base64 编码不规范。");
-            total += bytes.length;
-            if (bytes.length == 0 || bytes.length > maxSingle || total > maxTotal) throw ApiException.validation("参考图超过体积上限。");
-            if (!mime.equals(detectMime(bytes))) throw ApiException.validation("参考图内容与 PNG/JPEG/WebP 格式不符。");
-            result.add(new GenerationRequest.ReferenceImage(name, mime, data));
-        }
-        return List.copyOf(result);
-    }
-
-    private String detectMime(byte[] bytes) {
-        if (bytes.length >= 8 && bytes[0] == (byte)137 && bytes[1] == 80 && bytes[2] == 78 && bytes[3] == 71 && bytes[4] == 13 && bytes[5] == 10 && bytes[6] == 26 && bytes[7] == 10) return "image/png";
-        if (bytes.length >= 3 && bytes[0] == (byte)255 && bytes[1] == (byte)216 && bytes[2] == (byte)255) return "image/jpeg";
-        if (bytes.length >= 12 && new String(bytes, 0, 4, java.nio.charset.StandardCharsets.US_ASCII).equals("RIFF") && new String(bytes, 8, 4, java.nio.charset.StandardCharsets.US_ASCII).equals("WEBP")) return "image/webp";
-        return "";
-    }
     public static String id(JsonNode node) {
         String id = text(node, "ID", 36);
         if (!UUID_PATTERN.matcher(id).matches()) throw ApiException.validation("ID 必须为有效 UUID。");

@@ -86,10 +86,19 @@ export interface ReferenceImage {
     base64Data: string
 }
 
+export interface GalleryReferenceImage {
+    galleryImageId: string
+    name?: never
+    mimeType?: never
+    base64Data?: never
+}
+
+export type ReferenceImageInput = (ReferenceImage & { galleryImageId?: never }) | GalleryReferenceImage
+
 export interface GenerateImageRequest {
     prompt: string
     config: ProviderConfig
-    referenceImages?: ReferenceImage[]
+    referenceImages?: ReferenceImageInput[]
 }
 
 export interface GeneratedImage {
@@ -123,6 +132,7 @@ export type AppErrorCode =
     | 'AUTH'
     | 'RATE_LIMIT'
     | 'NETWORK'
+    | 'STORAGE'
     | 'CORS'
     | 'BAD_RESPONSE'
     | 'UNSUPPORTED'
@@ -145,6 +155,10 @@ export type GenerationTaskStatus = 'queued' | 'running' | 'succeeded' | 'failed'
 
 export interface GenerationTask {
     id: string
+    treeId?: string
+    parentTaskId?: string | null
+    parentImageId?: string | null
+    treeNodeCount?: number
     status: GenerationTaskStatus
     createdAt: string
     updatedAt: string
@@ -165,6 +179,8 @@ export interface TaskDeletionSummary {
 }
 
 export interface ServerGalleryImage {
+    taskId: string
+    treeId: string
     thumbnailUrl?: string | null
     width?: number | null
     height?: number | null
@@ -178,6 +194,39 @@ export interface ServerGalleryImage {
     mimeType: string
     bytes: number
     url: string
+}
+
+interface WorktreeNodeIdentity {
+    nodeId: string
+    parentNodeId: string | null
+    parentImageId: string | null
+    createdAt: string
+}
+
+export type WorktreeNode = WorktreeNodeIdentity & (
+    | { status: 'deleted' }
+    | {
+        status: 'queued' | 'running' | 'succeeded'
+        provider: ProviderType
+        model: string
+        prompt: string
+        expectedImageCount: number
+        expectedAspectRatio: string
+        requestedSize?: string
+        referenceImageCount: number
+        extraReferenceImageIds: string[]
+        images: GeneratedImage[]
+    }
+)
+
+export interface WorktreeResponse {
+    treeId: string
+    rootTaskId: string
+    retentionState: 'pending' | 'finite' | 'permanent'
+    retentionDays: number | null
+    expiresAt: string | null
+    nodes: WorktreeNode[]
+    nextCursor: string | null
 }
 
 export interface RequestPreview {

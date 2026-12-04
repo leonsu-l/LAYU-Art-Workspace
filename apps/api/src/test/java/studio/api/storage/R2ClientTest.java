@@ -93,6 +93,22 @@ class R2ClientTest {
         verify(transport).prepareRequest(any());
     }
 
+    @Test void referenceGetLimitsTheSignedRangeAndCapsAnOverlongResponse() {
+        var captured = new AtomicReference<SdkHttpRequest>();
+        SdkHttpClient transport = mock(SdkHttpClient.class);
+        when(transport.prepareRequest(any())).thenAnswer(call -> {
+            captured.set(call.<HttpExecuteRequest>getArgument(0).httpRequest());
+            return response(200, "abcdef");
+        });
+        var client = new R2Client(transport, mock(HttpClient.class));
+        assertArrayEquals(new byte[]{'a', 'b', 'c', 'd'}, client.readPrefix(BUCKET, NAME, 4));
+        assertEquals(SdkHttpMethod.GET, captured.get().method());
+        assertEquals("bytes=0-3", captured.get().firstMatchingHeader("Range").orElseThrow());
+        assertEquals("/pictures/layu/images/" + NAME, captured.get().encodedPath());
+        doReturn(response(416, "<Error><Code>InvalidRange</Code></Error>")).when(transport).prepareRequest(any());
+        assertEquals(0, client.readPrefix(BUCKET, NAME, 4).length);
+    }
+
     @Test void parsesOfficialAnalyticsAndUsesRestrictedBucketPrefix() throws Exception {
         var request = new AtomicReference<HttpRequest>();
         HttpClient http = analytics(200, """

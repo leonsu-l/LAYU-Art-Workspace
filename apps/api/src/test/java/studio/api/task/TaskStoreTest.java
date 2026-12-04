@@ -340,8 +340,8 @@ class TaskStoreTest {
         assertTrue(receipt.path("remoteBuckets").isObject());
         assertTrue(receipt.path("remoteBuckets").isEmpty());
         String url = receipt.path("images").get(0).path("url").asText();
-        assertEquals(30, receipt.path("images").get(0).path("retentionDays").asInt());
-        long expiry = Instant.parse(receipt.path("images").get(0).path("expiresAt").asText()).toEpochMilli();
+        assertEquals(30, receipt.path("retentionDays").asInt());
+        long expiry = receipt.path("savedAt").longValue() + Duration.ofDays(30).toMillis();
         assertTrue(expiry >= before + Duration.ofDays(30).toMillis());
         assertTrue(expiry <= after + Duration.ofDays(30).toMillis());
         assertArrayEquals(PNG, f.images.read(url));
@@ -352,7 +352,7 @@ class TaskStoreTest {
         try {
             assertEquals("succeeded", recovered.get("owner", id).path("status").asText());
             assertEquals(1, f.calls.get(), "recovery must not repeat a paid request");
-            assertEquals(expiry, f.jdbc.queryForObject("SELECT expires_at FROM tasks WHERE id=?", Long.class, id).longValue());
+            assertEquals(expiry, f.jdbc.queryForObject("SELECT expires_at FROM worktrees WHERE id=?", Long.class, id).longValue());
             assertNull(f.jdbc.queryForObject("SELECT bucket_id FROM images WHERE task_id=?", String.class, id));
             assertArrayEquals(PNG, recovered.readImage("owner", url).bytes());
             assertTrue(f.issues.list(0, 10, "open").issues().stream().anyMatch(i -> i.kind() == OpsIssues.Kind.R2_FALLBACK));
@@ -509,7 +509,7 @@ class TaskStoreTest {
             assertFalse(Files.exists(marker));
             assertTrue(f.images.read(localThumb).length > 0);
             policy(f, null, null);
-            f.jdbc.update("UPDATE tasks SET expires_at=0 WHERE id=?", id);
+            f.jdbc.update("UPDATE worktrees SET retention_state='finite',expires_at=0 WHERE id=?", id);
             assertEquals(404, assertThrows(ApiException.class, () -> store.readImage("owner", localThumb)).status());
             store.maintainImages();
             assertThrows(ApiException.class, () -> f.images.read(localThumb));
@@ -598,7 +598,7 @@ class TaskStoreTest {
             long after = System.currentTimeMillis();
             List<ImageRecord> images = store.gallery("owner");
             assertEquals(2, images.size());
-            long expiry = f.jdbc.queryForObject("SELECT expires_at FROM tasks WHERE id=?", Long.class, id);
+            long expiry = f.jdbc.queryForObject("SELECT expires_at FROM worktrees WHERE id=?", Long.class, id);
             assertTrue(expiry >= before + Duration.ofDays(3).toMillis());
             assertTrue(expiry <= after + Duration.ofDays(3).toMillis());
             for (ImageRecord image : images) {
@@ -622,9 +622,9 @@ class TaskStoreTest {
             policy(f, newBucket, null);
             assertEquals(409, assertThrows(ApiException.class, () -> f.settings.delete(oldBucket)).status());
             for (ImageRecord image : images) assertArrayEquals(PNG, store.readImage("owner", image.url()).bytes());
-            assertEquals(expiry, f.jdbc.queryForObject("SELECT expires_at FROM tasks WHERE id=?", Long.class, id).longValue());
+            assertEquals(expiry, f.jdbc.queryForObject("SELECT expires_at FROM worktrees WHERE id=?", Long.class, id).longValue());
             assertTrue(f.issues.list(0, 100, null).issues().stream().anyMatch(i -> i.kind() == OpsIssues.Kind.R2_FALLBACK));
-            f.jdbc.update("UPDATE tasks SET expires_at=? WHERE id=?", System.currentTimeMillis() - 1, id);
+            f.jdbc.update("UPDATE worktrees SET expires_at=? WHERE id=?", System.currentTimeMillis() - 1, id);
             assertTrue(store.list("owner").isEmpty());
             assertTrue(store.gallery("owner").isEmpty());
             assertEquals(0L, store.stats("owner").get("imageCount"));

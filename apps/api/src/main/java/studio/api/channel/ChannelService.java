@@ -110,12 +110,16 @@ public class ChannelService {
         if (!canManage(user, channel)) throw forbidden();
         return channel;
     }
-    public GenerationRequest snapshot(UserPrincipal user, String channelId, String model, JsonNode params, JsonNode prompt, JsonNode references) {
+    public Channel forSubmission(UserPrincipal user, String channelId, String model) {
         Channel channel = visible(user, channelId);
         if (!channel.enabled) throw new ApiException("VALIDATION", "渠道已停用，请重新选择。", 409, false);
         if (channel.ownerId == null && !json.read(channel.enabledModels, List.class).contains(model))
             throw new ApiException("VALIDATION", "该共享模型尚未由管理员启用。", 400, false);
-        return parser.request(channel.provider, model, channel.baseUrl, secrets.decrypt(channel.secret), params, prompt, references);
+        return channel;
+    }
+    public GenerationRequest snapshot(Channel channel, String model, JsonNode params, String prompt, List<GenerationRequest.ReferenceImage> references) {
+        return new GenerationRequest(channel.provider, model, channel.baseUrl, secrets.decrypt(channel.secret),
+                parser.parameters(channel.provider, params), prompt, references);
     }
     public ObjectNode models(UserPrincipal user, String id) {
         Channel channel = visible(user, id);

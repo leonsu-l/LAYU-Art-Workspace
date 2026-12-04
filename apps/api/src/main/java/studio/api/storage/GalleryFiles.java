@@ -2,6 +2,7 @@ package studio.api.storage;
 
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.transaction.TransactionException;
 import org.springframework.stereotype.Service;
 import studio.api.common.ApiException;
@@ -9,13 +10,13 @@ import studio.api.common.DatabaseTransactions;
 import studio.api.common.Json;
 import studio.api.ops.OpsIssues;
 import studio.api.provider.ProviderResult;
+import studio.api.task.Worktrees;
 
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** Routes private objects by their recorded location, never by the current write setting. */
 @Service
@@ -47,7 +48,8 @@ public class GalleryFiles {
     public record Context(String taskId, String ownerId, String channelId) {}
     public record Content(String mimeType, byte[] bytes) {}
     public record Fallback(String bucketId, String errorCode) {}
-    public record Saved(List<ImageRecord> images, Map<String,String> remoteBuckets, List<Fallback> fallbacks) {}
+    public record Saved(List<ImageRecord> images, Map<String,String> remoteBuckets, List<Fallback> fallbacks,
+                        long savedAt, Integer retentionDays) {}
 
     public Saved save(ProviderResult result, String prompt, Context task, StorageSettings.Policy beforeBilling) {
         StorageSettings.Policy policy;
@@ -71,12 +73,8 @@ public class GalleryFiles {
             reportFallbacks(task, writer.fallbacks);
             throw failure;
         }
-        if (policy.retentionDays() != null) {
-            int days = policy.retentionDays();
-            String expiry = Instant.ofEpochMilli(System.currentTimeMillis()).plus(days, ChronoUnit.DAYS).toString();
-            images = images.stream().map(image -> image.withExpiry(days, expiry)).toList();
-        }
-        return new Saved(images, Map.copyOf(writer.remoteBuckets), List.copyOf(writer.fallbacks));
+        long savedAt = System.currentTimeMillis();
+        return new Saved(images, Map.copyOf(writer.remoteBuckets), List.copyOf(writer.fallbacks), savedAt, policy.retentionDays());
     }
 
     private final class BatchWriter {
@@ -179,7 +177,7 @@ public class GalleryFiles {
 
     public Content read(String owner, String url) {
         var rows = db.query("SELECT i.image_json,i.bucket_id,i.task_id,t.channel_id FROM images i JOIN tasks t ON t.id=i.task_id " +
-                        "WHERE i.owner_id=? AND (i.url=? OR i.thumbnail_url=?) AND (t.expires_at IS NULL OR t.expires_at>?)",
+                        Worktrees.IMAGE_TREE + "WHERE i.owner_id=? AND (i.url=? OR i.thumbnail_url=?) AND " + Worktrees.VISIBLE,
                 (rs, n) -> new Located(json.read(rs.getString(1), ImageRecord.class), rs.getString(2), new Context(rs.getString(3), owner, rs.getString(4))),
                 owner, url, url, System.currentTimeMillis());
         if (rows.isEmpty()) throw ApiException.notFound(); // No existence oracle and no alerts for expired/foreign/random URLs.
@@ -194,6 +192,45 @@ public class GalleryFiles {
         }
     }
     private record Located(ImageRecord image, String bucketId, Context task) {}
+
+    public record Source(String id, String treeId, Context task, String url, String mimeType, long bytes, String bucketId) {}
+
+    /** A hold permits viewing an expired tree, never taking out another hold on it. */
+    public Map<String, Source> referenceSources(String owner, Set<String> ids) {
+        if (ids.isEmpty()) return Map.of();
+        var result = new HashMap<String, Source>();
+        new NamedParameterJdbcTemplate(db).query("SELECT i.id,n.tree_id,i.task_id,t.channel_id,i.url,i.image_json,i.bytes,i.bucket_id " +
+                        "FROM images i JOIN tasks t ON t.id=i.task_id " + Worktrees.IMAGE_TREE +
+                        "WHERE i.id IN (:ids) AND i.owner_id=:owner AND w.owner_id=:owner AND (w.expires_at IS NULL OR w.expires_at>:now)",
+                Map.of("ids", ids, "owner", owner, "now", System.currentTimeMillis()), rs -> {
+                    String id = rs.getString(1);
+                    var task = new Context(rs.getString(3), owner, rs.getString(4));
+                    result.put(id, new Source(id, rs.getString(2), task, rs.getString(5),
+                            json.read(rs.getString(6), ImageRecord.class).mimeType(), rs.getLong(7), rs.getString(8)));
+                });
+        if (result.size() != ids.size()) throw ApiException.notFound();
+        return result;
+    }
+
+    /** Read exactly the recorded original location, outside both submission transactions. */
+    public byte[] readReference(Source source, int maxBytes) {
+        byte[] bytes;
+        try {
+            int length = (int) Math.min(source.bytes, maxBytes) + 1;
+            bytes = source.bucketId == null ? local.readPrefix(source.url, length)
+                    : r2.readPrefix(settings.bucket(source.bucketId), local.filename(source.url), length);
+        } catch (RuntimeException unavailable) {
+            report(OpsIssues.Kind.IMAGE_READ_FAILED, source.task, source.bucketId, code(unavailable));
+            throw new ApiException("STORAGE", "参考图暂时无法读取，请稍后重试。", 503, true);
+        }
+        if (bytes.length > maxBytes) throw ApiException.validation("参考图超过体积上限。");
+        if (bytes.length != source.bytes || !source.mimeType.equals(ImageStorage.mimeType(bytes)))
+            throw ApiException.validation("图库原图大小或格式与记录不符。");
+        try {
+            ImageHeader.validateReference(source.mimeType, bytes);
+        } catch (RuntimeException corrupt) { throw ApiException.validation("图库原图数据损坏。"); }
+        return bytes;
+    }
 
     /** Drain outside runtime_lock. Keyset paging attempts each eligible object once per pass,
      * so one inaccessible old bucket cannot starve newer objects or block logical deletion. */

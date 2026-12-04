@@ -2,15 +2,24 @@ package studio.api;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.Cookie;
+import jakarta.servlet.ServletInputStream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.mock.web.DelegatingServletInputStream;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import studio.api.auth.AuthService;
+import studio.api.storage.ImageRecord;
+import java.io.ByteArrayInputStream;
+import java.util.Arrays;
+import java.util.Base64;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
@@ -78,13 +87,7 @@ class HttpApiTest {
         String base = "/api/images/" + task + "_" + image;
         byte[] original = studio.api.storage.ThumbnailEncoderTest.sample("oriented.jpeg");
         byte[] thumbnail = studio.api.storage.ThumbnailEncoderTest.sample("small.webp");
-        var record = new studio.api.storage.ImageRecord(image, "now", "test", "model", "prompt", "image/jpeg",
-                original.length, base + ".jpg", null, null, base + ".thumb.webp", 24, 48);
-        db.update("INSERT INTO tasks(id,owner_id,status,request_hash,task_json,created_at,updated_at) VALUES(?,?,'succeeded','hash','{}','now','now')", task, owner);
-        db.update("INSERT INTO images(id,task_id,owner_id,url,bytes,image_json,width,height,thumbnail_url,thumbnail_bytes) VALUES(?,?,?,?,?,?,24,48,?,?)",
-                image, task, owner, record.url(), original.length, mapper.writeValueAsString(record), record.thumbnailUrl(), thumbnail.length);
-        local.writeLocal(record.url(), original);
-        local.writeLocal(record.thumbnailUrl(), thumbnail);
+        var record = publishSource(owner, task, image, original, thumbnail);
         for (String url : java.util.List.of(record.url(), record.thumbnailUrl())) {
             boolean thumb = url.equals(record.thumbnailUrl());
             mvc.perform(with(admin, get(url))).andExpect(status().isOk())
@@ -96,9 +99,95 @@ class HttpApiTest {
         mvc.perform(with(admin, get(base + ".webp"))).andExpect(status().isNotFound());
         mvc.perform(with(admin, get("/api/gallery"))).andExpect(jsonPath("$.images[0].thumbnailUrl").value(record.thumbnailUrl()))
                 .andExpect(jsonPath("$.images[0].width").value(24)).andExpect(jsonPath("$.images[0].height").value(48));
-        db.update("UPDATE tasks SET expires_at=0 WHERE id=?", task);
+        db.update("UPDATE worktrees SET retention_state='finite',expires_at=0 WHERE id=?", task);
         mvc.perform(with(admin, get(record.thumbnailUrl()))).andExpect(status().isNotFound());
         mvc.perform(with(admin, get(record.url()))).andExpect(status().isNotFound());
+    }
+
+    private ImageRecord publishSource(String owner, String task, String image, byte[] original, byte[] thumbnail) throws Exception {
+        String base = "/api/images/" + task + "_" + image;
+        var record = new ImageRecord(image, "now", "openai-compatible", "model", "prompt", "image/jpeg",
+                original.length, base + ".jpg", null, null, base + ".thumb.webp", 24, 48);
+        var taskJson = mapper.createObjectNode().put("id", task).put("status", "succeeded").put("provider", record.provider())
+                .put("model", record.model()).put("prompt", record.prompt()).put("expectedImageCount", 1).put("expectedAspectRatio", "1:1");
+        taskJson.putObject("result").putArray("images").addObject().put("url", record.url()).put("mimeType", "image/jpeg");
+        db.update("INSERT INTO tasks(id,owner_id,status,request_hash,task_json,created_at,updated_at) VALUES(?,?,'succeeded','hash',?,'now','now')",
+                task, owner, mapper.writeValueAsString(taskJson));
+        db.update("INSERT INTO worktrees(id,owner_id,retention_state,created_at,updated_at) VALUES(?,?,'permanent','now','now')", task, owner);
+        db.update("INSERT INTO worktree_nodes(node_id,tree_id,owner_id,live_task_id,created_seq,created_at) SELECT id,id,owner_id,id,sequence_no,created_at FROM tasks WHERE id=?", task);
+        db.update("INSERT INTO images(id,task_id,owner_id,url,bytes,image_json,width,height,thumbnail_url,thumbnail_bytes) VALUES(?,?,?,?,?,?,24,48,?,?)",
+                image, task, owner, record.url(), original.length, mapper.writeValueAsString(record), record.thumbnailUrl(), thumbnail.length);
+        local.writeLocal(record.url(), original);
+        local.writeLocal(record.thumbnailUrl(), thumbnail);
+        return record;
+    }
+
+    @Test void postsMixedReferencesAndPagesTheOwnerWorktreeWithLiveProjections() throws Exception {
+        Client admin = admin(), user = register(admin);
+        String task = UUID.randomUUID().toString(), child = UUID.randomUUID().toString(), image = UUID.randomUUID().toString();
+        byte[] jpeg = studio.api.storage.ThumbnailEncoderTest.sample("oriented.jpeg");
+        var source = publishSource(auth.session(user.session.getValue()).id(), task, image, jpeg,
+                studio.api.storage.ThumbnailEncoderTest.sample("small.webp"));
+        String channel = privateChannel(user);
+        var body = mapper.createObjectNode().put("id", child).put("prompt", "derive").put("channelId", channel).put("model", "new-model");
+        body.putObject("params");
+        var refs = body.putArray("referenceImages");
+        refs.addObject().put("name", "upload.jpg").put("mimeType", "image/jpeg").put("base64Data", Base64.getEncoder().encodeToString(jpeg));
+        refs.addObject().put("galleryImageId", image);
+        mvc.perform(with(user, post("/api/tasks")).content(body.toString())).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.task.treeId").value(task)).andExpect(jsonPath("$.task.parentImageId").value(image))
+                .andExpect(jsonPath("$.task.parentTaskId").value(task)).andExpect(jsonPath("$.task.treeNodeCount").value(2));
+        var first = mvc.perform(with(user, get("/api/worktrees/" + task).param("limit", "1"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.retentionState").value("permanent")).andExpect(jsonPath("$.nodes[0].images[0].id").value(image))
+                .andReturn().getResponse();
+        mvc.perform(with(user, get("/api/worktrees/" + task).param("cursor", mapper.readTree(first.getContentAsByteArray()).get("nextCursor").textValue())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.nodes[0].nodeId").value(child))
+                .andExpect(jsonPath("$.nodes[0].referenceImageCount").value(2)).andExpect(jsonPath("$.nextCursor").value(nullValue()));
+        mvc.perform(with(admin, get("/api/worktrees/" + task))).andExpect(status().isNotFound());
+        mvc.perform(with(user, get("/api/gallery"))).andExpect(jsonPath("$.images[0].taskId").value(task))
+                .andExpect(jsonPath("$.images[0].treeId").value(task));
+        mvc.perform(with(user, get("/api/tasks"))).andExpect(jsonPath("$.tasks[1].result.images[0].id").value(image));
+        mvc.perform(with(user, delete("/api/gallery/" + source.id()))).andExpect(status().isOk());
+        mvc.perform(with(user, post("/api/tasks")).content(body.toString())).andExpect(status().isAccepted());
+        mvc.perform(with(user, get("/api/tasks/" + task))).andExpect(status().isGone());
+        mvc.perform(with(user, get("/api/worktrees/" + task))).andExpect(jsonPath("$.nodes[0].status").value("deleted"))
+                .andExpect(jsonPath("$.nodes[0].prompt").doesNotExist()).andExpect(jsonPath("$.nodes[0].images").doesNotExist());
+        body.put("id", UUID.randomUUID().toString());
+        mvc.perform(with(user, post("/api/tasks")).content(body.toString())).andExpect(status().isNotFound());
+        ((com.fasterxml.jackson.databind.node.ObjectNode) refs.get(1)).put("name", "mixed");
+        mvc.perform(with(user, post("/api/tasks")).content(body.toString())).andExpect(status().isBadRequest());
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {true, false})
+    void rejectsOver44MiBBeforeAcceptingDeclaredOrChunkedBody(boolean chunked) throws Exception {
+        Client user = register(admin());
+        String id = UUID.randomUUID().toString();
+        byte[] prefix = mapper.writeValueAsBytes(Map.of("id", id, "prompt", "padded request", "channelId", privateChannel(user),
+                "model", "model", "params", Map.of()));
+        int length = 44 * 1024 * 1024 + 1;
+        byte[] body = chunked ? Arrays.copyOf(prefix, length) : prefix;
+        if (chunked) Arrays.fill(body, prefix.length, length, (byte) ' ');
+        var response = mvc.perform(context -> {
+            var request = new MockHttpServletRequest(context, "POST", "/api/tasks") {
+                final ServletInputStream stream = new DelegatingServletInputStream(new ByteArrayInputStream(body));
+                @Override public ServletInputStream getInputStream() { return stream; }
+                @Override public long getContentLengthLong() { return chunked ? -1 : length; }
+                @Override public int getContentLength() { return chunked ? -1 : length; }
+            };
+            request.setCookies(user.session, user.csrf);
+            request.addHeader("X-XSRF-TOKEN", user.csrf.getValue());
+            request.setContentType("application/json");
+            return request;
+        });
+        response.andExpect(status().isPayloadTooLarge()).andExpect(jsonPath("$.error.status").value(413));
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM tasks WHERE id=?", Integer.class, id));
+    }
+
+    private String privateChannel(Client owner) throws Exception {
+        String body = mapper.writeValueAsString(Map.of("scope", "private", "name", "test", "provider", "openai-compatible",
+                "baseUrl", "https://example.invalid", "apiKey", "test-key"));
+        var response = mvc.perform(with(owner, post("/api/channels")).content(body)).andExpect(status().isOk()).andReturn().getResponse();
+        return mapper.readTree(response.getContentAsByteArray()).at("/channel/id").textValue();
     }
 
     @Autowired org.springframework.jdbc.core.JdbcTemplate db;
