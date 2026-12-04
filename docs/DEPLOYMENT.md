@@ -1,29 +1,56 @@
-# Docker 与 Java 部署
+# 生产部署与运维指南
 
-## 完整站点
+本文档覆盖 Docker Compose 生产部署、宿主机 HTTPS 反向代理、管理员离线 CLI、私有 Cloudflare R2 存储运维及数据备份恢复。
 
-需要 Docker Engine + Compose v2，以及安装在同一宿主机上的宝塔 Nginx。域名和公网 HTTPS 由宝塔配置；Compose 不占用宿主机 80/443。Web 仅映射 `127.0.0.1:8080`（可用 `WEB_PORT` 修改），API 不映射宿主机端口，PostgreSQL 仅映射本机回环地址。若宝塔 Nginx 本身运行在另一容器或另一服务器，不能直接使用这里的回环地址，需要另行配置容器网络或受限的内网入口。
+## 1. Docker Compose 部署
 
-1. 将 [环境变量示例](<../.env.example>) 复制为仓库根目录 `.env`。
-2. 填写独立数据库密码、首次管理员用户名和密码；按需设置 `WEB_PORT`。没有默认账号密码。首次启动创建管理员后，移除两个 `BOOTSTRAP_ADMIN_*` 值再重建 API 容器，避免在容器环境中长期保留初始密码。
-3. 执行：
+### 1.1 前置要求与端口拓扑
+
+- 需要 **Docker Engine** 与 **Docker Compose v2**。
+- [compose.yaml](../compose.yaml) 启动三个服务：
+  - `db`：PostgreSQL 17，仅映射 `127.0.0.1:${POSTGRES_PORT:-5432}:5432`，数据持久化在卷 `postgres_data`。
+  - `api`：Java 21 Spring Boot 后端，不暴露宿主机端口，数据持久化在卷 `studio_data`（容器内 `/app/data`），优雅停机宽限期 `stop_grace_period: 11m`。
+  - `web`：Caddy 2 静态资源与同源 `/api/*` 反代（见 [deploy/Caddyfile](../deploy/Caddyfile)），仅监听容器内 HTTP 80，映射宿主机 `127.0.0.1:${WEB_PORT:-8080}:80`。
+- 若宿主机反代（如 Nginx）运行在另一台机器或另一独立容器，不可直接使用 `127.0.0.1`，需改用受限内网入口或共享容器网络。
+
+### 1.2 环境变量配置（`.env`）
+
+复制模板 [.env.example](../.env.example) 为仓库根目录 `.env`：
+
+| 变量 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `DATABASE_PASSWORD` | 是 | — | PostgreSQL 高强度密码 |
+| `BOOTSTRAP_ADMIN_USERNAME` | 首次 | — | 初始管理员用户名（`3–64` 位 `[A-Za-z0-9_.-]`），无内置默认账号 |
+| `BOOTSTRAP_ADMIN_PASSWORD` | 首次 | — | 初始管理员密码（`12–1024` 字符） |
+| `COOKIE_SECURE` | 建议 | `true` | 公网 HTTPS 访问必须为 `true`；仅本机 `http://localhost:8080` 试用时设为 `false` |
+| `WEB_PORT` | 否 | `8080` | 宿主机回环 HTTP 监听端口 |
+| `POSTGRES_PORT` | 否 | `5432` | 宿主机回环数据库端口 |
+| `ENCRYPTION_KEY` | 否 | 空 | 32 字节 Base64 主密钥；留空时自动在 `studio_data/master.key` 生成持久化密钥 |
+| `PROVIDER_TIMEOUT_SECONDS` | 否 | `600` | 上游生图总超时（`1–600` 秒） |
+| `JAVA_TOOL_OPTIONS` | 否 | `-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError` | JVM 内存与 OOM 策略 |
+
+### 1.3 启动与首次初始化
 
 ```sh
 docker compose up -d --build
 docker compose logs --tail=100 api
 ```
 
-容器内 Caddy 仅监听 HTTP 80，提供静态页面、SPA 路由回退和 `/api` 转发，不签发证书。生产保留 `COOKIE_SECURE=true`：判断依据是浏览器访问宝塔的 **HTTPS** 地址，而不是 Nginx 到容器的内部 HTTP。仅本机通过 `http://localhost:8080` 试用时才设 `COOKIE_SECURE=false`。
+1. 确认初始化管理员可正常登录后，立即清空 `.env` 中的 `BOOTSTRAP_ADMIN_USERNAME` 与 `BOOTSTRAP_ADMIN_PASSWORD`，执行 `docker compose up -d api` 重建 API 容器，避免明文初始密码长期驻留环境变量。
+2. 在 `/admin` 中完成站点初始化：添加共享渠道 → 拉取或手填并勾选启用模型 → 配置「默认日任务额度」（未配置时共享生图默认关闭）→ 按需签发邀请码。
 
-### 宝塔 Nginx 反向代理
+---
 
-1. 在宝塔创建域名站点，申请/安装 SSL 证书并开启强制 HTTPS。
-2. 添加整站反代，目标 URL 为 `http://127.0.0.1:8080`（修改 `WEB_PORT` 后同步调整），发送域名使用原访问域名。
-3. 关闭该反代的页面/接口缓存，不能缓存含登录 Cookie 或个人作品的响应。不单独映射 `/api` 到 Java 端口，整站使用同一个入口即可。
-4. 在该站点的 `server` 块设置上传上限，并调整宝塔生成的代理配置。下面的 `location /` 应替换或修改现有同路径代理块，**不要重复添加**；保留宝塔管理的证书、监听和 HTTP→HTTPS 跳转配置。
+## 2. HTTPS 反向代理（Nginx / 宝塔）
+
+容器内 Caddy 仅提供内部 HTTP 80，公网域名与 SSL 证书由宿主机 Nginx 终止：
+
+1. 创建域名站点、配置 SSL 证书并开启强制 HTTPS，保持 `.env` 中 `COOKIE_SECURE=true`。
+2. 整站反代至 `http://127.0.0.1:8080`（无需单独拆出 `/api` 指向 Java 端口），关闭代理缓存，避免缓存会话 Cookie 或私有作品。
+3. 在 HTTPS `server` 块内提高上传上限（覆盖应用 `44 MiB` JSON 任务体）与读取超时（覆盖上游模型目录多页刷新）；将以下 `location /` 替换或合并到既有代理块，勿重复添加：
 
 ```nginx
-# Place inside the HTTPS server block, outside location blocks.
+# 放在 HTTPS server 块内、location 块外
 client_max_body_size 50m;
 
 location / {
@@ -40,71 +67,69 @@ location / {
 }
 ```
 
-上传上限需覆盖应用的 44 MiB 任务 JSON，避免参考图被 Nginx 提前以 413 拒绝；同时检查宝塔是否在其他嵌套配置设了更小上限。200 秒读超时覆盖模型目录多页刷新，生成本身是异步任务提交，不要求把浏览器请求挂到出图结束。不需要 WebSocket 专用配置。
+### 部署后验收
 
-先在服务器执行 `curl -I http://127.0.0.1:8080/` 和 `curl http://127.0.0.1:8080/api/health`；再通过宝塔检查 Nginx 配置并重载。最后在公网 HTTPS 域名验证登录、上传参考图、生成轮询与图片下载，刷新 `/gallery` 或 `/admin` 应仍能打开页面。首次登录失败时检查 HTTPS 和 `COOKIE_SECURE`，不要通过取消鉴权来排查。
+1. 本机健康检查：`curl -I http://127.0.0.1:8080/` 与 `curl http://127.0.0.1:8080/api/health`（应返回 `{"ok":true}`）。
+2. 通过公网 HTTPS 域名完成：管理员登录、刷新 `/gallery` 与 `/admin` 验证 SPA 回退、上传参考图并生成图片、下载原图。
+3. 若登录成功但刷新立即掉线，优先核对公网是否走 HTTPS 以及 `COOKIE_SECURE=true`。
 
-首次登录后，管理员配置共享渠道及启用模型，再设置默认或用户日额度；默认日额度未配置时不能调用共享渠道。模板仅预填参数，不证明上游支持。个人渠道不占共享日额度，但仍受全站和单人并发限制。用户提交失败总是返还站内额度，供应商可能仍已收费。
+---
 
-## 管理员维护
+## 3. 管理员离线维护 CLI
 
-CLI 直接使用数据库，不启动另一套 Web/任务进程，也不争用图片目录写锁。先让主服务完成数据库迁移。密码只通过 `ADMIN_PASSWORD` 环境传入，不作为命令行参数：
+管理员账号创建与密码恢复通过离线 CLI（`AdminCli`）直接操作数据库，**不启动 Web/任务线程，也不争用数据目录写锁**。执行前请确保主服务已启动过并完成 Flyway 迁移。密码仅通过 `ADMIN_PASSWORD` 环境变量传入，禁止写在命令行参数中。
+
+**Linux / macOS（Bash）：**
 
 ```sh
-# Bash: read without displaying the password or writing it to shell history.
 read -rs -p 'New administrator password: ' ADMIN_PASSWORD; echo
 export ADMIN_PASSWORD
 docker compose exec -e ADMIN_PASSWORD api java -jar /app/studio-api.jar --admin-command=create-admin --admin-username=your-admin
 unset ADMIN_PASSWORD
 ```
 
-重置已有管理员使用 `--admin-command=reset-admin`。不会把同名普通用户提升为管理员。普通用户重置在管理页面完成，下次登录必须改密。
+**Windows PowerShell：**
 
-Windows PowerShell 可在当前进程设置 `$env:ADMIN_PASSWORD`（避免把真实密码写进脚本/命令历史），执行同样的 `docker compose exec -e ADMIN_PASSWORD ...`，随后移除该环境变量。
-
-## 图片存储与过期
-
-默认仍写 `<DATA_DIR>/images`（本机默认 `./data-java/images`；Compose 为 `/app/data/images`），永久保存。后台存储 API 可登记已有的**私有** R2 桶并选作新图写入位置。配置读写/删除对象的桶级密钥，不启用公开访问或公开自定义域名；文件使用 `layu/images/` 前缀。若需查看官方桶用量，可另配仅限相应账户的 `Account Analytics: Read` 令牌。不提供令牌时仍可查看应用内计数。接口见[图片存储契约](<IMAGE_STORAGE_FRONTEND_HANDOFF.md>)。
-
-保留天数只对之后保存的生成图生效；不要另设短于应用保留期的桶生命周期，也不要使用禁止到期删除的桶锁。不要删除旧桶、提前撤销其密钥或释放本地图片卷。回退与数据库故障恢复仍需可写本地空间。同任务所有图到期即禁读，服务每 5 分钟执行一轮清理，失败保留队列并告警。对写入结果不确定的 R2 对象，首次删除后可保留约一天再复查；期间旧桶配置仍受删除保护。此策略不控制独立备份和已经下载的副本。
-
-## 持久化与备份
-
-- `postgres_data`：账号、会话、渠道、模型目录、模板、偏好、任务、额度、图库索引、存储路由、加密的桶凭据、待删队列及管理员问题日志。
-- `studio_data`：本地及回退图片、未提交结果的恢复收据和默认生成的 `master.key`。
-- 已配置 R2 的部署还须独立保护仍有引用的每个桶及其对象；仅恢复数据库和本地卷无法找回云端图。
-- 公网证书与 Nginx 配置由宝塔管理，按宝塔的备份方式单独保存；Web 容器没有需要备份的证书卷。
-
-需要同时备份数据库和图片卷；先停止接收新任务，等待执行中的请求结束，再停 API 做一致性备份。若使用 `ENCRYPTION_KEY`，另行安全备份该密钥；若自动生成密钥，必须保留 `master.key`。密钥与数据库不匹配时后端拒绝启动，避免误清除无法解密的任务。普通 `docker compose down` 不删除卷；**不要对需要保留的数据执行 `down -v`**。
-
-只支持一个 API 实例，不扩容副本；进程使用数据目录写锁。异常退出后重启，排队任务继续处理，已请求上游但没有完成收据的任务失败并返还站内额度，不自动重发付费调用。收据存在时仅恢复落库，不再次生成。
-
-## 本地开发
-
-后端要求 JDK 21、Maven 3.9+ 和 PostgreSQL 17；前端要求 Node 22.18+。Maven 编译目标是 Java 21。项目 npm API 命令现在启动 Java，不再启动 Node 后端。
-
-```sh
-# Start the database only; it listens on 127.0.0.1:5432.
-docker compose up -d db
-# Set DATABASE_URL=jdbc:postgresql://localhost:5432/studio,
-# DATABASE_USER=studio and DATABASE_PASSWORD in the shell.
-npm run dev:api
-# In another shell:
-npm run dev:web
+```powershell
+$env:ADMIN_PASSWORD = Read-Host -MaskInput "New administrator password"
+docker compose exec -e ADMIN_PASSWORD api java -jar /app/studio-api.jar --admin-command=create-admin --admin-username=your-admin
+Remove-Item Env:ADMIN_PASSWORD
 ```
 
-Maven/Java 直接启动不会自动加载根 `.env`；使用当前 shell 环境变量。前端 Vite 开发代理默认指向 `127.0.0.1:3001`。
+- 重置已有管理员密码并撤销其会话：将命令参数改为 `--admin-command=reset-admin`。
+- CLI 不会将同名普通用户提升为管理员；普通用户密码重置请在网页管理台 `/admin` 完成。
 
-```sh
-npm run test:api
-npm run test:web
-npm run build
-```
+---
 
-后端测试使用 H2 PostgreSQL 兼容模式及本地模拟上游，不调用真实付费渠道。不能把这些测试等同于真实 PostgreSQL/Docker 启动验证。当前实施机器未安装 Docker；容器启动验证结果以交付说明为准。
+## 4. 图片存储与私有 Cloudflare R2 运维
 
-## 已明确的边界
+- **本地存储**：默认保存在 `<DATA_DIR>/images`（Compose 中为 `/app/data/images`），永久保留。即使启用了 R2，**仍必须保留可写的本地卷空间**，用于回退写入与完成收据恢复。
+- **接入私有 R2 桶**：
+  1. 在 Cloudflare 提前创建好私有 R2 桶（**不要开启公开访问或公开自定义域名**），创建仅限该桶对象读/写/删权限的 S3 凭据。
+  2. 在 `/admin` →「存储管理」中登记桶信息与凭据，应用对象统一写入 `layu/images/` 前缀。新建配置不会自动启用，需显式保存存储策略切换为写入目标。
+  3. 如需在后台对比 Cloudflare 官方整桶统计，另行配置仅具备 `Account → Account Analytics → Read` 权限的 API Token；不配置不影响图片存取。
+- **保留期与清理注意**：
+  - 保留天数（`1–3650` 天）仅作用于之后保存的新图；切换桶或修改保留期不迁移旧图、不改写历史图到期日。
+  - **不要在 Cloudflare 侧设置短于应用保留期的桶生命周期规则，也不要启用禁止到期删除的对象锁（Object Lock）**。
+  - **不要提前删除旧桶或吊销旧桶密钥**：只要旧桶仍有有效图片、在途写入或待删/待复查对象，应用会拒绝移除桶配置（`409`）。对写入结果不确定的 R2 对象，清理队列会在首次删除后保留约一天再做二次核查。
 
-HTTP(S) 渠道目标不做域名、IP、端口白名单；所有注册用户可能让 API 请求其可达的内网服务。无限复用邀请码泄漏后，撤销不会禁用已注册账号。按用户选择保留这两项行为，不把应用当成隔离不可信租户的公共平台。基本登录鉴权、资源所有权、CSRF 和密钥不回传仍然生效。
+---
 
-图片最多 25 MiB/张、每任务最多 10 张输出；内联上游响应存在多份内存副本。建议从较低并发开始，按实际图片大小/主机内存调整管理员并发设置和 Java 堆预算。此系统只统计任务额度，不保证供应商费用上限。
+## 5. 持久化、备份与容量规划
+
+### 5.1 必须备份的资产
+
+| 资产 | 包含内容 | 备份要点 |
+| --- | --- | --- |
+| `postgres_data` 卷 | 账号、会话、渠道、模型目录、模板、偏好、任务、额度、图库索引、R2 桶配置（密文）、待删队列、问题日志 | 与图片卷做一致性备份 |
+| `studio_data` 卷 | 本地与回退图片、完成收据、自动生成的 `master.key` | 若使用默认自动密钥，丢失 `master.key` 将导致无法解密数据库密钥且后端拒绝启动 |
+| 外部 `ENCRYPTION_KEY` | 若通过环境变量显式指定主密钥 | 须独立于数据库安全保管 |
+| 私有 R2 桶对象 | 历史仍被引用的云端图片 | 仅恢复数据库与本地卷无法找回 R2 对象，须独立保护 |
+| 宿主机 Nginx 配置与证书 | 域名反代与 SSL 证书 | 按宿主机/宝塔机制单独备份 |
+
+### 5.2 一致性备份与运行约束
+
+1. 备份前建议先停止新提交，等待执行中任务收尾，再停止 `api` 容器（`docker compose stop api`）执行数据库导出与卷备份。
+2. 普通 `docker compose down` 不会清理数据卷；**切勿对含生产数据的环境执行 `docker compose down -v`**。
+3. **单实例约束**：仅支持单个 API 实例运行，禁止水平扩容 `api` 副本（受数据目录写锁与单写者恢复模型约束）。
+4. **内存与并发调优**：单任务最多输出 10 张、每张最高 25 MiB；解析大体积 Base64/JSON 响应时 JVM 堆内会短时存在多份副本。建议从低并发起步，结合宿主机内存调整 `JAVA_TOOL_OPTIONS` 与管理台「全站/单人并发」设置。

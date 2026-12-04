@@ -9,10 +9,9 @@
       "apps/web/src/studio/tokens.css"
     ],
     "referenceAssets": [
-      "docs/REFERENCE.md",
-      "docs/API_V2.md",
-      "docs/M3_EXPRESSIVE_REFACTOR_HANDOFF.md",
-      "docs/IMAGE_STORAGE_FRONTEND_HANDOFF.md"
+      "docs/ARCHITECTURE.md",
+      "docs/API.md",
+      "docs/REFERENCE.md"
     ]
   },
   "artifacts": [

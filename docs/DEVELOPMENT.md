@@ -1,46 +1,103 @@
-# 开发说明
+# 本地开发与测试指南
 
-## 职责与依赖
+本文档面向参与开发的工程师与协作 Agent，介绍本地环境搭建、脚本命令、调试入口及测试约定。架构细节见 [系统架构与数据模型](ARCHITECTURE.md)，接口定义见 [HTTP API 契约](API.md)。
 
-- [后端 Maven 项目](<../apps/api/pom.xml>)：Java 21、Spring Boot Web/Security/JDBC、Flyway、PostgreSQL。采用单体分层，数据库持久化任务与配额，不依赖 Redis/MQ。
-- [前端应用](<../apps/web/package.json>)：React/Vite，浏览器只调用同源 `/api`；不直接持有供应商密钥或发送生成请求。
-- [TypeScript 契约包](<../apps/api/contracts/package.json>)：供前端类型、参数建议与请求预览使用，仍以 `@nanobanana/shared` 导入。Java 有自己的 DTO/验证与协议测试，不运行 TS。
-- npm 仍为单仓库入口，使用根 [锁文件](<../package-lock.json>)。后端 npm 脚本只是 Maven/Java 命令封装，不需要 Node 作为后端运行时。
+## 1. 环境准备
 
-## 命令
+| 依赖 | 最低版本 | 用途 |
+| --- | --- | --- |
+| JDK | 21 | 编译与运行 Spring Boot 后端 |
+| Maven | 3.9+ | 后端构建与测试 |
+| Node.js | 22.18+ | 前端构建、测试与 Monorepo 脚本入口 |
+| PostgreSQL | 17 | 本地运行后端所需数据库（可用 Docker Compose 单独启动 `db`） |
 
-| 命令 | 作用 |
+仓库使用 npm workspaces（根 [package.json](../package.json) 与 [package-lock.json](../package-lock.json)）管理三个工作区：
+
+- `@nanobanana/web`（`apps/web`）：React + Vite 前端应用
+- `@nanobanana/api`（`apps/api`）：Java/Maven 命令封装（仅调用 `mvn`/`java`，无 Node 运行时依赖）
+- `@nanobanana/shared`（`apps/api/contracts`）：供前端复用的 TypeScript 类型与参数工具
+
+## 2. 本地启动流程
+
+### 2.1 安装前端与根依赖
+
+```sh
+npm ci
+```
+
+### 2.2 启动 PostgreSQL
+
+本地未单独安装 PostgreSQL 时，可先配置根 `.env` 中的 `DATABASE_PASSWORD`，然后仅启动数据库容器（监听 `127.0.0.1:5432`）：
+
+```sh
+docker compose up -d db
+```
+
+### 2.3 启动 Java 后端
+
+> 直接运行 Maven / Spring Boot **不会自动读取根目录 `.env`**，需在当前终端导出环境变量（完整变量见 [apps/api/.env.example](../apps/api/.env.example)）。
+
+**Linux / macOS：**
+
+```sh
+export DATABASE_URL=jdbc:postgresql://localhost:5432/studio
+export DATABASE_USER=studio
+export DATABASE_PASSWORD=your-password
+# 首次初始化管理员（可选）：
+# export BOOTSTRAP_ADMIN_USERNAME=admin
+# export BOOTSTRAP_ADMIN_PASSWORD=your-strong-password-123
+npm run dev:api
+```
+
+**Windows PowerShell：**
+
+```powershell
+$env:DATABASE_URL="jdbc:postgresql://localhost:5432/studio"
+$env:DATABASE_USER="studio"
+$env:DATABASE_PASSWORD="your-password"
+# 首次初始化管理员（可选）：
+# $env:BOOTSTRAP_ADMIN_USERNAME="admin"
+# $env:BOOTSTRAP_ADMIN_PASSWORD="your-strong-password-123"
+npm run dev:api
+```
+
+后端默认监听 `http://127.0.0.1:3001`，本地数据目录默认位于 `apps/api/data-java`（由 `DATA_DIR=./data-java` 相对 `apps/api` 解析）。**切勿对同一数据库与数据目录并行启动两个 API 实例**，文件写锁会拒绝第二个实例。
+
+### 2.4 启动前端开发服务器
+
+另开终端执行：
+
+```sh
+npm run dev:web
+```
+
+- 生产应用开发地址：`http://127.0.0.1:5173/`（Vite 自动将 `/api` 代理至 `VITE_API_PROXY_TARGET`，默认 `http://127.0.0.1:3001`）。
+- **Design Lab 原型入口**：`http://127.0.0.1:5173/design-lab.html`（内置模拟数据，**无需启动后端与数据库**，详见 [design-lab/README.md](../design-lab/README.md)）。
+
+## 3. 常用命令速查
+
+| 命令 | 实际行为与用途 |
 | --- | --- |
-| `npm ci` | 安装前端与仓库开发依赖 |
-| `npm run dev:api` | `mvn spring-boot:run`；先提供 PostgreSQL 环境变量 |
-| `npm run debug:api` | Java 调试模式，JDWP 监听本机 5005 |
-| `npm run dev:web` | Vite，默认 5173，代理 API 至本机 3001 |
-| `npm run build:api` | Maven 打包可执行 Spring Boot JAR |
-| `npm run build:web` | 前端类型检查并构建静态资源 |
-| `npm run start:api` | 启动已经构建的 JAR，不同时提供前端 |
-| `npm run start:web` | Vite 构建预览；正式部署使用 Caddy |
-| `npm run test:api` | Java 回归测试 |
-| `npm run test:web` | 前端服务/参数/UI 逻辑测试 |
-| `npm run test:contracts` | Java 上游协议适配测试 |
-| `npm run typecheck` | Java 编译及前端/契约类型检查 |
-| `npm run lint:web` | 前端 ESLint |
-| `npm run lint:api` | Java 编译检查，不宣称包含 Java 静态风格规则 |
+| `npm run dev:api` | 运行 `mvn spring-boot:run` 启动后端 |
+| `npm run debug:api` | 开启 JDWP（`127.0.0.1:5005`）启动后端，供 IDE 附加调试 |
+| `npm run dev:web` | 启动 Vite 开发服务器（端口 `5173`） |
+| `npm run build` | 依次打包后端可执行 JAR 与前端生产静态资源 |
+| `npm run build:api` | 仅打包后端 JAR（`apps/api/target/studio-api-1.0.0.jar`） |
+| `npm run build:web` | 执行前端 TypeScript 构建检查并输出 `apps/web/dist` |
+| `npm run start:api` | 运行已打包的后端 JAR（不同时提供前端静态文件） |
+| `npm run start:web` | 启动 Vite 预览服务器（端口 `4173`，仅本地验证，正式部署使用 Caddy） |
+| `npm run test` | 运行后端全部测试与前端全部单元测试 |
+| `npm run test:api` | 运行 Java 后端测试套件 |
+| `npm run test:contracts` | 仅运行后端上游协议适配测试（`ProviderServiceTest`） |
+| `npm run test:web` | 运行前端单元测试（提交恢复、UI 逻辑、存储与有效期） |
+| `npm run typecheck` | 执行后端编译检查与前端/契约包 TypeScript 类型检查 |
+| `npm run lint:web` | 运行前端 ESLint 检查 |
+| `npm run lint:api` | 运行后端 Maven 编译检查（不含额外 Java 静态风格规则） |
 
-按变更范围选择最小测试，不把整套测试作为每次修改的必经步骤。独立协议测试可运行 `mvn -f apps/api/pom.xml -Dtest=ProviderServiceTest test`。
+## 4. 调试与测试约定
 
-## 环境与调试
-
-环境变量及生产容器说明见 [部署指南](<DEPLOYMENT.md>)。Java 直接运行不自动读取 `.env`，需显式导出环境；[API 环境示例](<../apps/api/.env.example>)列出可用变量。Compose 使用根目录 `.env` 做变量替换，前端 Vite 仍读取自身环境配置。
-
-[VS Code 调试入口](<../.vscode/launch.json>)使用 Java 扩展附加到 5005；先手动启动 `npm run debug:api`。前端调试仍先启动 Vite。不要并行启动两个使用同一数据库/图片目录的 API 实例。
-
-## 持久化与边界
-
-- 新 API 默认 `DATA_DIR=./data-java`，相对 Java 进程工作目录；通过 npm 启动时该目录在 API 应用下。线上建议绝对路径或 Compose 卷。
-- 数据库与图片目录需一起备份。生成的 `master.key` 或外部 `ENCRYPTION_KEY` 不可丢失。
-- 任务提交在同一事务预占配额、保存加密快照；派发前检查账号/渠道是否仍启用。修改配置不会改变已受理任务的快照。
-- 进程有单写者文件锁；数据库事务串行化关键状态变更。排队扫描只读取元数据，避免把所有参考图快照载入内存。
-- 上游请求不自动重试。收据完成但数据库未完成时，重启只补提交；不确定的已运行任务失败并返还原日额度。
-- 旧 Node 后端不再运行，旧 API 不兼容，旧数据不归属任何新账号，也不会导入新图库。
-
-协议与接口细节见 [API 契约](<API_V2.md>)，产品决策见 [重构计划](<JAVA_REBUILD_PLAN.md>)。
+- **VS Code 调试**：仓库已提供 [.vscode/launch.json](../.vscode/launch.json)。后端调试先运行 `npm run debug:api`，再启动 `API: Java 调试` 附加到 `127.0.0.1:5005`；前端调试先运行 `npm run dev:web`，再启动 `Web: 调试前端`。
+- **按变更范围选择测试**：日常改动优先运行最小相关测试集，全量回归或集成前再运行 `npm run test`、`npm run typecheck` 与 `npm run build`。
+  - 单独跑某个 Java 测试类：`mvn -f apps/api/pom.xml -Dtest=TaskStoreTest test`
+  - 后端测试列表涵盖：HTTP API、安全与鉴权、模型目录、上游协议适配、任务与团队并发、存储配置、R2 客户端、图片存储与问题日志。
+- **不调用真实付费上游**：后端测试使用 H2（PostgreSQL 兼容模式）与本地模拟服务，不会调用真实 AI 供应商或真实 Cloudflare R2；相应地，容器编排、真实 PostgreSQL 迁移与 HTTPS 反代行为仍需在 Docker / 生产环境验收。

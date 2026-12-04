@@ -190,7 +190,9 @@ docs/                 部署、开发、接口与运行边界详细文档
 
 ## 延伸阅读
 
-- [部署与运维指南](docs/DEPLOYMENT.md) — Nginx 反代、管理员 CLI 恢复、R2 对象存储及数据备份
-- [本地开发说明](docs/DEVELOPMENT.md) — 调试配置、独立测试与持久化细节
-- [功能与运行边界](docs/REFERENCE.md) — 额度规则、上传大小限制、任务恢复机制说明
-- [API v2 接口契约](docs/API_V2.md) — 前后端接口详细定义
+- [文档索引](docs/README.md) — `docs/` 目录完整导航与单一事实源说明
+- [系统架构与数据模型](docs/ARCHITECTURE.md) — 技术栈、模块划分、路由结构、数据库表与后台调度
+- [HTTP API 契约](docs/API.md) — 前后端全量接口定义、认证与错误处理
+- [功能说明与运行边界](docs/REFERENCE.md) — 额度规则、上传大小限制、存储策略与任务恢复机制
+- [本地开发与测试指南](docs/DEVELOPMENT.md) — 调试配置、独立测试与 Design Lab 入口
+- [生产部署与运维指南](docs/DEPLOYMENT.md) — Nginx 反代、管理员 CLI 恢复、R2 对象存储及数据备份
