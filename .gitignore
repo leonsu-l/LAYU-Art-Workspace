@@ -32,3 +32,6 @@ server-data/
 *.njsproj
 *.sln
 *.sw?
+
+# Agents
+AGENTS.md
