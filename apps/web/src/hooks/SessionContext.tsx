@@ -4,14 +4,23 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 import type { User } from '@nanobanana/shared/types/studio'
 import { backendRequest, backendErrorMessage } from '../services/backendClient'
-import { changeSessionScope } from '../services/sessionScope'
+import { changeSessionScope, getSessionUserId } from '../services/sessionScope'
 import { clearSubmissionMemory } from '../services/imageGenerationService'
+import { clearAutoUsePreviousPreference } from '../utils/referenceImages'
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const refreshSequence = useRef(0)
-  const apply = useCallback((next: User | null) => { changeSessionScope(next?.id ?? ''); clearSubmissionMemory(); setUser(next) }, [])
+  const apply = useCallback((next: User | null) => {
+    const previousUserId = getSessionUserId()
+    if (previousUserId && previousUserId !== (next?.id ?? '')) {
+      clearAutoUsePreviousPreference()
+    }
+    changeSessionScope(next?.id ?? '')
+    clearSubmissionMemory()
+    setUser(next)
+  }, [])
   const refresh = useCallback(async () => {
     const sequence = ++refreshSequence.current
     setLoading(true); setError(null)

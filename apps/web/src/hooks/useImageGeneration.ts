@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { AppError, GenerationTask, ProviderConfig, ReferenceImage } from '@nanobanana/shared/types/generation'
-import { getReferenceImageLimits, parseReferenceImages } from '../utils/referenceImages'
+import type {
+  AppError,
+  GenerationTask,
+  ProviderConfig,
+} from '@nanobanana/shared/types/generation'
+import {
+  getReferenceImageLimits,
+  serializeReferenceInputs,
+  serializeReferenceInputsUnchecked,
+  type DraftReferenceImage,
+} from '../utils/referenceImages'
 import {
   acknowledgeSubmission,
   deleteGenerationTask,
@@ -26,6 +35,7 @@ export function useImageGeneration() {
   const [cache] = useState(getStudioCache)
   const [tasks, setTasks] = useState<GenerationTask[]>(() => cache.get<GenerationTask[]>('tasks') ?? [])
   const [selectedTaskId, setSelectedTaskId] = useState<string | null | undefined>(() => cache.get<string | null>('selectedTaskId'))
+  const [selectedFallbackTask, setSelectedFallbackTask] = useState<GenerationTask | null>(null)
   const [pendingSubmissions, setPendingSubmissions] = useState<PendingSubmission[]>([])
   const [hasDiscovered, setHasDiscovered] = useState(() => cache.get<boolean>('hasDiscovered') ?? false)
   const [confirmed, setConfirmed] = useState(false)
@@ -139,7 +149,12 @@ export function useImageGeneration() {
     }
   }, [refreshTasks])
 
-  const submit = useCallback(async (prompt: string, config: ProviderConfig, referenceImages: ReferenceImage[], retry?: PendingSubmission) => {
+  const submit = useCallback(async (
+    prompt: string,
+    config: ProviderConfig,
+    referenceImages: readonly DraftReferenceImage[],
+    retry?: PendingSubmission,
+  ) => {
     if (ownerRef.current !== getSessionUserId() || submittingRef.current || deletingRef.current || (!retry && (!confirmed || connectionError))) return
     const epoch = getSessionEpoch()
     if (!retry) {
@@ -158,7 +173,10 @@ export function useImageGeneration() {
     let postStarted = false
     try {
       const limits = getReferenceImageLimits(config.activeProvider, config.profiles[config.activeProvider].model)
-      const request = { prompt, config, referenceImages: retry ? referenceImages : parseReferenceImages(referenceImages, limits) }
+      const serializedRefs = retry
+        ? serializeReferenceInputsUnchecked(referenceImages)
+        : serializeReferenceInputs(referenceImages, limits)
+      const request = { prompt, config, referenceImages: serializedRefs }
       const task = await withSubmissionLock(async () => {
         if (retry) {
           const existing = await getGenerationTask(retry.id)
@@ -174,13 +192,14 @@ export function useImageGeneration() {
       if (mountedRef.current && !deletedTaskIds.current.has(task.id)) {
         setTasks((previous) => mergeTasks(previous, [task]).filter((entry) => !deletedTaskIds.current.has(entry.id)))
         setSelectedTaskId(task.id)
+        setSelectedFallbackTask(null)
         setConnectionError(null)
       }
       // Clear only this id; another tab may have a different unresolved request.
       acknowledgeSubmission(task.id)
     } catch (error) {
       if (epoch !== getSessionEpoch()) return
-      if (pending && isDeletedTaskError(error)) {
+      if (retry && pending && isDeletedTaskError(error)) {
         deletedTaskIds.current.add(pending.id)
         try { acknowledgeSubmission(pending.id) } catch { /* Keep recovery blocked if storage cannot be updated. */ }
         if (mountedRef.current) setGoneSubmissionNotice(`任务 ${pending.id} 已过期或被删除（410），已清理本地记录，不会自动重发。`)
@@ -222,6 +241,7 @@ export function useImageGeneration() {
       if (mountedRef.current) {
         setTasks((previous) => previous.filter((task) => task.id !== id))
         setSelectedTaskId((current) => current === id ? null : current)
+        setSelectedFallbackTask((current) => current?.id === id ? null : current)
         setDeletionNotice(`任务历史及关联图片已删除（${summary.deletedImageCount} 张）。`)
       }
       acknowledgeSubmission(id)
@@ -236,20 +256,34 @@ export function useImageGeneration() {
     }
   }, [refreshTasks])
 
-  const generateImage = useCallback((prompt: string, config: ProviderConfig, referenceImages: ReferenceImage[] = []) =>
-    submit(prompt, config, referenceImages), [submit])
-  const retrySubmission = useCallback((pending: PendingSubmission, prompt: string, config: ProviderConfig, referenceImages: ReferenceImage[] = []) =>
-    submit(prompt, config, referenceImages, pending), [submit])
-  const selectTask = useCallback((id: string) => {
+  const generateImage = useCallback(
+    (prompt: string, config: ProviderConfig, referenceImages: readonly DraftReferenceImage[] = []) =>
+      submit(prompt, config, referenceImages),
+    [submit],
+  )
+  const retrySubmission = useCallback(
+    (pending: PendingSubmission, prompt: string, config: ProviderConfig, referenceImages: readonly DraftReferenceImage[] = []) =>
+      submit(prompt, config, referenceImages, pending),
+    [submit],
+  )
+  const selectTask = useCallback((id: string, fallbackTask?: GenerationTask) => {
     setSelectedTaskId(id)
+    setSelectedFallbackTask(fallbackTask ?? null)
     setSubmissionError(null)
   }, [])
   const clearResult = useCallback(() => {
     setSelectedTaskId(null)
+    setSelectedFallbackTask(null)
     setSubmissionError(null)
   }, [])
 
-  const selectedTask = tasks.find((task) => task.id === selectedTaskId) ?? null
+  const selectedFromList = tasks.find((task) => task.id === selectedTaskId) ?? null
+  const selectedTask =
+    selectedFromList ??
+    (selectedFallbackTask && selectedFallbackTask.id === selectedTaskId && !deletedTaskIds.current.has(selectedTaskId)
+      ? selectedFallbackTask
+      : null)
+
   return {
     goneSubmissionNotice, dismissGoneSubmissionNotice: () => setGoneSubmissionNotice(null),
     tasks,
@@ -270,6 +304,7 @@ export function useImageGeneration() {
     error: isSubmitting ? null : selectedTask?.error ?? null,
     expectedImageCount: isSubmitting ? submissionShape.count : selectedTask?.expectedImageCount ?? 1,
     expectedAspectRatio: isSubmitting ? submissionShape.ratio : selectedTask?.expectedAspectRatio ?? '1:1',
+    refreshVersion,
     generateImage,
     retrySubmission,
     refreshTasks,

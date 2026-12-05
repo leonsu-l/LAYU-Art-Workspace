@@ -84,6 +84,9 @@ export function GalleryPage() {
     try {
       if (batch) await deleteGalleryItems(records)
       else await deleteGalleryItem(records[0])
+      for (const treeId of new Set(records.map((record) => record.treeId).filter(Boolean))) {
+        cache.set(`worktree:${treeId}`, undefined)
+      }
       if (mounted.current) notify({ tone: 'success', message: '已删除所属任务及同组全部图片。' })
     } catch (e) {
       if (mounted.current) notify({ tone: 'warning', message: `删除失败：${backendErrorMessage(e)}` })

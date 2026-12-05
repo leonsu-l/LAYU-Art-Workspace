@@ -9,6 +9,8 @@ export function parseGalleryResponse(response: GalleryResponse): GallerySnapshot
   return {
     images: response.images.map((image) => ({
       id: image.id,
+      taskId: image.taskId,
+      treeId: image.treeId,
       createdAt: image.createdAt,
       provider: image.provider,
       model: image.model,

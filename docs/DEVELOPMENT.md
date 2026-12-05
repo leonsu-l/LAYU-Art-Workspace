@@ -90,7 +90,7 @@ npm run dev:web
 | `npm run test` | 运行后端全部测试与前端全部单元测试 |
 | `npm run test:api` | 运行 Java 后端测试套件 |
 | `npm run test:contracts` | 仅运行后端上游协议适配测试（`ProviderServiceTest`） |
-| `npm run test:web` | 运行前端单元测试（提交恢复、UI 逻辑、存储与有效期） |
+| `npm run test:web` | 运行前端单元测试（提交恢复、UI 逻辑、存储与有效期、工作树与混合参考图） |
 | `npm run typecheck` | 执行后端编译检查与前端/契约包 TypeScript 类型检查 |
 | `npm run lint:web` | 运行前端 ESLint 检查 |
 | `npm run lint:api` | 运行后端 Maven 编译检查（不含额外 Java 静态风格规则） |
@@ -100,5 +100,5 @@ npm run dev:web
 - **VS Code 调试**：仓库已提供 [.vscode/launch.json](../.vscode/launch.json)。后端调试先运行 `npm run debug:api`，再启动 `API: Java 调试` 附加到 `127.0.0.1:5005`；前端调试先运行 `npm run dev:web`，再启动 `Web: 调试前端`。
 - **按变更范围选择测试**：日常改动优先运行最小相关测试集，全量回归或集成前再运行 `npm run test`、`npm run typecheck` 与 `npm run build`。
   - 单独跑某个 Java 测试类：`mvn -f apps/api/pom.xml -Dtest=TaskStoreTest test`
-  - 后端测试列表涵盖：HTTP API、安全与鉴权、模型目录、上游协议适配、任务与团队并发、存储配置、R2 客户端、图片存储与问题日志。
+  - 后端测试列表涵盖：HTTP API、安全与鉴权、模型目录、上游协议适配、任务与团队并发、工作树分支/续期/迁移（`WorktreeTest`、`WorktreeMigrationTest`）、缩略图编码（`ThumbnailEncoderTest`）、存储配置、R2 客户端、图片存储与问题日志。
 - **不调用真实付费上游**：后端测试使用 H2（PostgreSQL 兼容模式）与本地模拟服务，不会调用真实 AI 供应商或真实 Cloudflare R2；相应地，容器编排、真实 PostgreSQL 迁移与 HTTPS 反代行为仍需在 Docker / 生产环境验收。

@@ -55,9 +55,11 @@ test('empty gallery preserves both finite and permanent site policy', () => {
   }
 })
 
-test('parseGalleryResponse passes through thumbnail metadata cleanly and strips internal storage fields', () => {
+test('parseGalleryResponse passes through thumbnail, taskId, treeId metadata cleanly and strips internal storage fields', () => {
   const rawWithInternal = {
     id: 'img-1',
+    taskId: 'task-1',
+    treeId: 'tree-1',
     createdAt: '2026-12-01T10:00:00Z',
     provider: 'openai-compatible' as const,
     model: 'gpt-image-1',
@@ -76,6 +78,8 @@ test('parseGalleryResponse passes through thumbnail metadata cleanly and strips 
   }
   const legacyRaw = {
     id: 'img-legacy',
+    taskId: 'task-0',
+    treeId: 'tree-0',
     createdAt: '2026-11-01T10:00:00Z',
     provider: 'gemini-compatible' as const,
     model: 'gemini-2.5-flash-image',
@@ -92,6 +96,8 @@ test('parseGalleryResponse passes through thumbnail metadata cleanly and strips 
 
   assert.equal(snapshot.images.length, 2)
   const first = snapshot.images[0]
+  assert.equal(first.taskId, 'task-1')
+  assert.equal(first.treeId, 'tree-1')
   assert.equal(first.thumbnailUrl, '/api/images/task-1_img-1.thumb.webp')
   assert.equal(first.width, 1536)
   assert.equal(first.height, 1024)
@@ -101,6 +107,8 @@ test('parseGalleryResponse passes through thumbnail metadata cleanly and strips 
   assert.equal('fallbackLocal' in first, false)
 
   const legacy = snapshot.images[1]
+  assert.equal(legacy.taskId, 'task-0')
+  assert.equal(legacy.treeId, 'tree-0')
   assert.equal(legacy.thumbnailUrl, null)
   assert.equal(legacy.width, null)
   assert.equal(legacy.height, null)

@@ -108,28 +108,71 @@
 
 | 方法与路径 | 鉴权 | 请求体 | 成功响应 | 说明 |
 | --- | --- | --- | --- | --- |
-| `GET /api/tasks` | 需登录 | — | `{ "tasks": GenerationTask[] }` | 仅返回当前用户未删除且未过期的任务列表 |
+| `GET /api/tasks` | 需登录 | — | `{ "tasks": GenerationTask[] }` | 仅返回当前用户可见（未删除、未过期或存在在途保护）的任务列表；任务包含 `treeId`、`parentTaskId`、`parentImageId`、`treeNodeCount` |
 | `GET /api/tasks/{id}` | 需登录 | — | `{ "task": GenerationTask }` | 本人已删除或已过期的任务返回 **`410`**；不存在或属他人返回 **`404`** |
-| `POST /api/tasks` | 需登录 | `{ id, prompt, channelId, model, params, referenceImages? }` | **`202`** `{ "task": GenerationTask }` | 幂等受理。客户端不可提交 `apiKey`/`baseUrl`/`provider`，由后端从 `channelId` 解析并冻结快照 |
-| `DELETE /api/tasks/{id}` | 需登录 | — | `{ "deletedTaskCount": 1, "deletedImageCount": number }` | 成组删除任务及其全部生成图片；`queued`/`running` 状态禁止删除（`409`） |
+| `POST /api/tasks` | 需登录 | `{ id, prompt, channelId, model, params, referenceImages? }` | **`202`** `{ "task": GenerationTask }` | 幂等受理。客户端不可提交 `apiKey`/`baseUrl`/`provider`，由后端从 `channelId` 解析并冻结快照；`referenceImages[]` 支持本地上传与图库 ID 有序混排 |
+| `DELETE /api/tasks/{id}` | 需登录 | — | `{ "deletedTaskCount": 1, "deletedImageCount": number }` | 成组删除任务及其全部生成图片；`queued`/`running` 状态禁止删除（`409`）。若节点下方仍有存活后代，工作树保留轻量 `deleted` 占位 |
+| `GET /api/worktrees/{treeId}` | 需登录 | Query: `cursor?`, `limit?`（默认 `100`，最大 `200`） | `WorktreeResponse` | 按创建序升序分页返回整棵工作树的节点（含 `queued`、`running`、`succeeded` 及维持连通所需的 `deleted` 占位，不含 `failed`）与统一有效期；他人、已过期且无保护或零可见节点的树返回 **`404`** |
 
 #### `POST /api/tasks` 关键语义
 
-- **幂等与恢复**：使用客户端生成的 UUID `id`。相同用户以相同请求内容重放同一 `id` 时，返回既有任务且不重复扣额；相同 `id` 不同请求内容返回 `409`；该 `id` 已被删除或过期时返回 `410`（客户端应停止恢复，不可自动新建任务）。
+- **幂等与恢复**：使用客户端生成的 UUID `id`。请求指纹严格保留 `referenceImages` 顺序（图库项按规范化 UUID 参与指纹计算，区分省略与空数组）。相同用户以相同请求内容重放同一 `id` 时，即使源图后来被删除或渠道轮换密钥仍返回既有任务（`202`）且不重复扣额；相同 `id` 不同请求内容返回 `409`；该 `id` 已被删除或过期时返回 `410`（客户端应停止恢复，不可自动新建任务）；属他人返回 `404`。
 - **提示词**：必填，`1–4000` 字符。
 - **协议参数 `params`**（未知字段不透传，不按静态模型表静默改写）：
   - `openai-compatible`：`size`（`"auto"` 或 `WIDTHxHEIGHT`，默认 `"1024x1024"`）、`quality`（默认 `"auto"`）、`n`（`1–10`，默认 `1`）、`background`（默认 `"auto"`）、`outputFormat`（`"png" | "jpeg" | "webp"`，默认 `"png"`）、`outputCompression`（`0–100`，默认 `100`，非 PNG 时发送）、`moderation`（默认 `"auto"`）。
   - `gemini-compatible`：`imageSize`（默认 `"auto"`）、`aspectRatio`（`"auto"` 或 `W:H`，默认 `"auto"`）、`imageOnly`（布尔，默认 `false`）、`thinkingLevel`（默认 `"auto"`）。值为 `"auto"` 时不向上游发送对应可选项。
-- **参考图 `referenceImages`**（每项 `{ name, mimeType, base64Data }`，严格魔数校验 PNG/JPEG/WebP）：
-  - `openai-compatible`：最多 `16` 张，单张 ≤ `20 MiB`，总计 ≤ `32 MiB`（解码后）。
-  - `gemini-compatible`：最多 `14` 张，单张与总计均 ≤ `12 MiB`（解码后）。
-- **任务响应中的图片元数据与有效期**：成功任务的 `task.result.images[]` 包含 `mimeType`、`url`、`id`、`bytes`、`thumbnailUrl`（`string | null`）、`width`（`number | null`，显示方向像素宽）、`height`（`number | null`，显示方向像素高）、`retentionDays`（`number | null`）与 `expiresAt`（ISO UTC 或 `null`）。旧历史数据缺少新增字段时按无缩略图、无预设宽高或永久处理。
+- **参考图 `referenceImages`**（有序混排，每项二选一：本地上传 `{ name, mimeType, base64Data }` 或站内图库引用 `{ galleryImageId }`，严格魔数校验 PNG/JPEG/WebP，禁止 GIF）：
+  - `openai-compatible`：上传与图库引用共用预算，最多 `16` 张，单张 ≤ `20 MiB`，总计 ≤ `32 MiB`（解码后）。
+  - `gemini-compatible`：上传与图库引用共用预算，最多 `14` 张，单张与总计均 ≤ `12 MiB`（解码后）。
+  - **派生归属**：顺序中首张图库引用决定主父任务、具体来源帧 `parentImageId` 与所属工作树 `treeId`；其余图库引用按原顺序记录为附加引用（不合并多棵树）。
+  - **错误状态码**：非法项形状、无效 UUID、GIF、损坏图片或超图片预算返回 `400`；HTTP 请求体超 `44 MiB` 返回 `413`；图库引用目标属他人、已删除、已过期（含过期但仅因在途保护可见的树）统一返回 `404`；存储临时读取失败返回可重试 `503`（未受理不扣额）。
+- **任务响应中的工作树字段与动态有效期**：`GenerationTask` 包含 `treeId`、`parentTaskId`、`parentImageId`、`treeNodeCount`（含维持连通的 `deleted` 占位）。成功任务的 `task.result.images[]` 包含 `mimeType`、`url`、`id`、`bytes`、`thumbnailUrl`（`string | null`）、`width`（`number | null`，显示方向像素宽）、`height`（`number | null`，显示方向像素高）、`retentionDays`（`number | null`）与 `expiresAt`（ISO UTC 或 `null`）；其中 `retentionDays` 与 `expiresAt` 由 `worktrees` 表实时投影。旧历史结果在读取时按 URL 批量补齐 `id` 并保持原帧顺序。
+
+#### `GET /api/worktrees/{treeId}` 响应模型
+
+```json
+{
+  "treeId": "uuid",
+  "rootTaskId": "uuid",
+  "retentionState": "pending | finite | permanent",
+  "retentionDays": 7,
+  "expiresAt": "2026-12-11T10:00:00Z",
+  "nodes": [
+    {
+      "nodeId": "uuid",
+      "parentNodeId": null,
+      "parentImageId": null,
+      "createdAt": "2026-12-04T10:00:00Z",
+      "status": "succeeded",
+      "provider": "openai-compatible",
+      "model": "gpt-image-1",
+      "prompt": "...",
+      "expectedImageCount": 1,
+      "expectedAspectRatio": "16:9",
+      "requestedSize": "1536x1024",
+      "referenceImageCount": 0,
+      "extraReferenceImageIds": [],
+      "images": []
+    },
+    {
+      "nodeId": "uuid",
+      "parentNodeId": "uuid",
+      "parentImageId": "uuid",
+      "createdAt": "2026-12-04T10:05:00Z",
+      "status": "deleted"
+    }
+  ],
+  "nextCursor": null
+}
+```
+
+> `deleted` 占位节点仅返回 `nodeId`、`parentNodeId`、`parentImageId`、`createdAt`、`status`，严格不返回任何提示词、模型、参数或图片信息。
 
 ### 5.2 图库与图片内容
 
 | 方法与路径 | 鉴权 | 请求体 | 成功响应 | 说明 |
 | --- | --- | --- | --- | --- |
-| `GET /api/gallery` | 需登录 | — | `{ "retentionDays": number \| null, "images": ServerGalleryImage[] }` | 顶层 `retentionDays` 为当前新图默认保存政策（`null` 表示永久）；每张图包含原图 `url`、`bytes`、缩略图 `thumbnailUrl`（`string \| null`）、原图显示方向 `width`/`height`（`number \| null`）及自身承诺的 `retentionDays` 与 `expiresAt` |
+| `GET /api/gallery` | 需登录 | — | `{ "retentionDays": number \| null, "images": ServerGalleryImage[] }` | 顶层 `retentionDays` 为当前新图默认保存政策（`null` 表示永久）；每张图包含 `id`、`taskId`、`treeId`、原图 `url`、`bytes`、缩略图 `thumbnailUrl`（`string \| null`）、原图显示方向 `width`/`height`（`number \| null`）及由所属工作树动态投影的 `retentionDays` 与 `expiresAt` |
 | `GET /api/gallery/stats` | 需登录 | — | `{ "imageCount": number, "totalBytes": number }` | 当前用户有效图库统计（不含已删除或已过期图片；`totalBytes` 仅统计原图字节数） |
 | `DELETE /api/gallery/{id}` | 需登录 | — | `{ "deletedCount": number }` | 删除该图片所属的**整个任务组**及其全部原图与缩略图 |
 | `POST /api/gallery/delete` | 需登录 | `{ "ids": string[] }`（最多 `1000` 项） | `{ "deletedCount": number }` | 批量按所属任务组删除原图与缩略图 |

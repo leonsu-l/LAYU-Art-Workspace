@@ -116,7 +116,7 @@ export function acknowledgeSubmission(id: string): void {
 /** Only an explicit rejection from the API proves that this POST was not accepted. */
 export function isDefiniteSubmissionRejection(error: unknown): boolean {
   return error instanceof BackendRequestError && error.isApiError &&
-    [400, 401, 403, 410, 413, 415, 422, 429].includes(error.appError.status ?? 0)
+    [400, 401, 403, 404, 409, 410, 413, 415, 422, 429].includes(error.appError.status ?? 0)
 }
 
 function serializeRequest(id: string, request: GenerateImageRequest): string {

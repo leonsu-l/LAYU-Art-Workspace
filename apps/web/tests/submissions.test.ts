@@ -109,6 +109,9 @@ test('submission recovery freezes requests, persists only identity, and never in
   assert.equal(isDefiniteSubmissionRejection(new BackendRequestError(createAppError('RATE_LIMIT', 'queue full', true, 429), true)), true)
 
   assert.equal(isDefiniteSubmissionRejection(new BackendRequestError(createAppError('VALIDATION', 'bad input', false, 400), true)), true)
+  assert.equal(isDefiniteSubmissionRejection(new BackendRequestError(createAppError('VALIDATION', 'missing gallery ref', false, 404), true)), true)
+  assert.equal(isDefiniteSubmissionRejection(new BackendRequestError(createAppError('VALIDATION', 'id conflict', false, 409), true)), true)
+  assert.equal(isDefiniteSubmissionRejection(new BackendRequestError(createAppError('STORAGE', 'storage unavailable', true, 503), true)), false)
   assert.equal(isDefiniteSubmissionRejection(new BackendRequestError(createAppError('UNKNOWN', 'server error', true, 500), true)), false)
   assert.equal(isDefiniteSubmissionRejection(new BackendRequestError(createAppError('NETWORK', 'proxy error', true, 400))), false)
   fetchMock.mock.mockImplementation(async () => new Response(JSON.stringify({ error: createAppError('VALIDATION', 'not found', false, 404) }), { status: 404 }))

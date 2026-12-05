@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { Icon } from '../components/Icon'
 import {
   formatImageDimensions,
@@ -87,7 +87,6 @@ export function GalleryView<T extends Artwork>({
 }) {
   const [previewKey, setPreviewKey] = useState<string | null>(null)
   const [openSeq, setOpenSeq] = useState(0)
-  const thumbRefs = useRef<Record<string, HTMLButtonElement | null>>({})
 
   const effectivePreviewKey = items.some((i) => i.key === previewKey) ? previewKey : null
   const selectedSet = new Set(selectedKeys)
@@ -112,8 +111,6 @@ export function GalleryView<T extends Artwork>({
       })),
     [items, retention],
   )
-
-  const getOriginElement = useCallback((key: string) => thumbRefs.current[key] ?? null, [])
 
   function openPreview(item: T) {
     if (onBeforePreview?.(item) === false) return
@@ -358,12 +355,9 @@ export function GalleryView<T extends Artwork>({
                 </div>
 
                 <RippleButton
-                  ref={(el) => {
-                    thumbRefs.current[item.key] = el
-                  }}
                   type="button"
                   rippleTone="light"
-                  className={`${styles.galleryThumbBtn} ${effectivePreviewKey === item.key ? styles.galleryThumbHidden : ''}`}
+                  className={styles.galleryThumbBtn}
                   onClick={() => openPreview(item)}
                 >
                   <ShimmerImage
@@ -455,7 +449,6 @@ export function GalleryView<T extends Artwork>({
         openSeq={openSeq}
         overlayId={overlayId}
         deleting={deleting}
-        getOriginElement={getOriginElement}
         onStep={(nextItem) => {
           if (onBeforePreview?.(nextItem.raw) === false) {
             setPreviewKey(null)
